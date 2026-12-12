@@ -2,7 +2,24 @@
 
 給 Apple Silicon Mac 的本機聽寫工具。SwiftUI、AppKit、AVFoundation、Core ML。以 Typeless 公開的桌面聽寫流程為參考，採用獨立圖示和英文介面。目標系統為 macOS 26 和 27，維持相同原始碼和公開 API。優先支援中英混說、快速輸入、免按住聽寫，未包含 Typeless 的雲端改寫、翻譯、語音問答或帳號同步。
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="Docs/Dictation-dark.png">
+  <img alt="Mellow Dictation with the double-tap Option shortcut" width="872" src="Docs/Dictation.png">
+</picture>
+
+### 聽寫時的畫面
+
+雙按同一側的 ⌥ Option，等波形出現就能說話。再雙按一次，Mellow 會顯示 **Transcribing**，完成後把文字送回原本的游標位置。Esc 可取消。以下是 macOS 27 測試主機擷取的原生介面。
+
+| 啟動麥克風 | 免按住錄音 | 本機辨識 |
+|:---:|:---:|:---:|
+| ![Starting](Docs/Starting.png) | ![Hands-free](Docs/Hands-free.png) | ![Transcribing](Docs/Transcribing.png) |
+
+[查看原生測試結果與已知限制](Verification.md) · [辨識中的主畫面](Docs/Processing.png)
+
 ## 在 MacBook 上使用
+
+若已取得編譯好的 Mellow.zip，解壓縮後將 Mellow.app 移至「應用程式」。下載版採臨時簽章，尚未經 Apple 公證，Gatekeeper 可能阻擋啟動。如果能直接開啟，可從第 3 步開始。也可取得原始碼，依前兩步自行建置。
 
 1. 解壓縮到你有寫入權限的資料夾。需要原生 Apple Silicon 終端機、macOS 14 以上，以及 Swift 6.2 或更新的 Apple 開發工具（例如 Xcode 26）。若尚未安裝，可在「終端機」輸入 `xcode-select --install`，安裝完成後用 `xcrun swift --version` 確認。舊版系統不一定可安裝所需工具鏈。
 2. 在「終端機」輸入 `cd `（包含空格），把解壓後的 Mellow 資料夾拖進視窗，按 Return，接著執行 `bash Build.command`。第一次建置要連線取得 Swift 套件。完成後 Finder 會選取 `dist/Mellow.app`。這是本機 ad hoc 簽章，未經 Apple 公證。請把它移到「應用程式」後開啟，再授權。毋須關閉 Gatekeeper。
@@ -38,9 +55,9 @@
 
 小幅編輯不用啟動 macOS 主機。平常以 `swift test` 檢查共用邏輯，整合階段在 Actions 選 **Mellow on Apple Silicon → Run workflow**，或在 main 的推送末筆提交訊息中加上 `[verify-mac]`。同一份程式碼會分別在 `macos-26` 和 `xcode-27` 編譯，檢查實際 macOS 主版本、Apple Silicon 架構、簽章與封裝。單一系統失敗不會取消另一個系統的測試。
 
-- `Native-checks-26` 及 `Native-checks-27` 各自包含原生畫面、音量波形取樣和辨識報告。動畫取樣使用系統合成音訊，未測量螢幕真實幀率。
+- `Native-checks-26` 及 `Native-checks-27` 各自包含原生畫面、音量波形取樣和辨識報告。搭配 `MELLOW_CAPTURE=1 bash Verify.command` 可在相容的 Mac 上擷取同樣的連續畫面。測試直接將模擬的 Option 事件交給 App，不會向系統送出按鍵。音訊取自系統合成的英文句子，未測量螢幕真實幀率。
 - 通過全部步驟後，`Mellow-arm64-26` 和 `Mellow-arm64-27` 各自提供對應工具鏈編譯的 Mellow.zip 與 SHA256.txt。下載後先解壓外層，執行 `shasum -a 256 -c SHA256.txt` 可檢查內層壓縮檔。程式採臨時簽章，未經 Apple 公證。若下載版受 Gatekeeper 限制，可依前述步驟在自己的 Mac 編譯。
-- 測試不需要私密金鑰，且不會錄製或上傳使用者的麥克風聲音。GitHub 的託管環境無法代替實體 Fn、系統權限和跨應用程式的實測。
+- 測試不需要私密金鑰，且不會錄製或上傳使用者的麥克風聲音。GitHub 的託管環境無法代替實體 Option 或 Fn、系統權限和跨應用程式的實測。
 
 ### 在已安裝 VMPal 的 Mac 主機驗證 26 和 27
 
@@ -61,4 +78,4 @@ bash Scripts/VMPal.sh "你的 26 測試機名稱" "你的 27 測試機名稱"
 2. 說「明天的 design review 改到下午三點」，另測英文短句、含語助詞的華語、含產品名稱及超過 35 秒的中英混說。記錄漏字、標點、專有名詞和結尾。
 3. 辨識途中移動游標或換 App，確認不會貼到新位置。以無敏感資料的剪貼簿測還原。斷網重新啟動，再測一次。
 4. 測試全螢幕、多顯示器、深淺色和「減少動態效果」。觀察開始、完成、取消及迅速重按的過渡，確認底部面板不會搶焦點。
-5. 在「活動監視器」記錄待機、第一次、連續十次和閒置兩分鐘後的 CPU、記憶體、能源影響。記錄放開到文字出現的中位值及最慢一次。虛擬機數字不能代表實機耗電。
+5. 在「活動監視器」記錄待機、第一次、連續十次和閒置兩分鐘後的 CPU、記憶體、能源影響。記錄第二次雙按完成到文字出現的中位值及最慢一次。虛擬機數字不能代表實機耗電。
