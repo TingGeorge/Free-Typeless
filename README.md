@@ -30,7 +30,7 @@
 
 ## 測試及錄製
 
-在原始碼目錄執行 `bash Verify.command`。若 dist 尚無 App 會先建置，改過程式碼時請先重新建置。腳本執行 Swift 測試、用 macOS 的 say 產生英文音檔、透過 NSHostingView 擷取設定與各狀態的靜態圖、驗證或下載模型，然後跑兩次 Core ML 轉錄，檢查是否包含 meeting。報告放在 `Checks/`。請確保 Mac 有可用的英文系統語音。首次和第二次呼叫的秒數不包括麥克風或插入文字耗時。沒有麥克風或輔助使用權限也可執行此檢查。
+在原始碼目錄執行 `bash Verify.command`。會先重新建置並驗證 Release 版 App。腳本執行 Swift 測試、用 macOS 的 say 產生英文音檔、透過 NSHostingView 擷取設定與各狀態的靜態圖、驗證或下載模型，然後跑兩次 Core ML 轉錄，檢查是否包含 meeting。報告放在 `Checks/`。請確保 Mac 有可用的英文系統語音。首次和第二次呼叫的秒數不包括麥克風或插入文字耗時。沒有麥克風或輔助使用權限也可執行此檢查。
 
 ### 在已安裝 VMPal 的 Mac 主機驗證 26 和 27
 

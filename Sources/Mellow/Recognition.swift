@@ -113,7 +113,7 @@ actor Recognizer {
         } catch { expire(token) }
     }
 
-    func recognize(_ samples: [Float], language: Language, clean: Bool) async throws -> String {
+    func recognize(_ samples: [Float], language: DictationCore.Language, clean: Bool) async throws -> String {
         guard samples.count >= 3200, !CoherePipeline.isEffectivelySilent(samples[...]) else {
             throw Failure.message("沒有聽清楚，請再說一次")
         }

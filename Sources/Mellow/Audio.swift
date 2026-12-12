@@ -63,7 +63,8 @@ final class Sampler {
     }
 }
 
-final class Microphone {
+// All mutable engine state is confined to the serial capture queue.
+final class Microphone: @unchecked Sendable {
     private let queue = DispatchQueue(label: "Mellow.capture", qos: .userInitiated)
     private var engine: AVAudioEngine?
     private var sampler: Sampler?
