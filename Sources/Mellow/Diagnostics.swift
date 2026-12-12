@@ -71,7 +71,9 @@ extension Controller {
             moving.visible = true
             try snapshot(VoiceBar(state: moving), "motion-processing", NSSize(width: 402, height: 84))
             print("已輸出 SwiftUI 畫面。正在驗證模型檔案…")
+            reportMemory("before_download")
             try await ModelStore.install { _ in }
+            reportMemory("after_verification")
             func readAudio(_ name: String) throws -> [Float] {
                 let audio = try AVAudioFile(forReading: root.appending(path: name))
                 let input = try Sampler(format: audio.processingFormat)
@@ -126,6 +128,8 @@ extension Controller {
                 throw Failure.message("Double-tapping left Option did not start hands-free dictation.")
             }
             let captureMotion = ProcessInfo.processInfo.environment["MELLOW_CAPTURE"] == "1"
+            let stream = captureMotion ? DictationStream(recognizer: recognizer, language: .mixed,
+                clean: true, traditional: true, dictionary: "") : nil
             let bar = BarController(motionOverride: true)
             var frame = 0
             func nextFrame() async throws {
@@ -143,6 +147,9 @@ extension Controller {
                 for index in 0..<(data.count * 30 / 16000) {
                     let start = index * 16000 / 30
                     let end = (index + 1) * 16000 / 30
+                    if (index + 1).isMultiple(of: 30) {
+                        stream?.offer(Array(data[(end - 16_000)..<end]))
+                    }
                     let energy = data[start..<end].reduce(Float.zero) { $0 + $1 * $1 }
                     bar.state.meter.wave.tick(rms: sqrt(energy / Float(end - start)))
                     try await nextFrame()
@@ -151,13 +158,13 @@ extension Controller {
             guard try doubleOption(61, at: 5000) == .transcribe(1), session.phase == .processing else {
                 throw Failure.message("Double-tapping right Option did not finish dictation.")
             }
-            if captureMotion {
+            if let stream {
                 print("First processing frame:", frame)
                 bar.show(.processing)
                 let field = NSTextView(frame: NSRect(x: 0, y: 0, width: 580, height: 120))
                 guard let target = LocalSelection(field) else { throw Failure.message("Missing insertion target.") }
                 let job = Task { @MainActor in
-                    let text = try await recognizer.recognize(data, language: .mixed, clean: true)
+                    let text = try await stream.finish(Array(data.suffix(data.count % 16_000)))
                     guard session.send(.resolved(1)) == .deliver, target.insert(text, focused: field),
                           field.string.lowercased().contains("meeting") else {
                         throw Failure.message("The Option flow could not insert the transcript.")

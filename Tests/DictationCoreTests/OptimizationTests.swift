@@ -59,7 +59,14 @@ final class OptimizationTests: XCTestCase {
         XCTAssertEqual(Transcript.render(value, traditional: false, clean: false), value)
         XCTAssertEqual(Transcript.render(value, traditional: true, clean: true), "請問 API 版本是1.2.3?")
         XCTAssertEqual(Transcript.render("嗯，", traditional: true, clean: true), "嗯，")
-        XCTAssertEqual(Transcript.render("Um, we, uh, need Swift 6.2.", traditional: true, clean: true), "we, need Swift 6.2.")
+        XCTAssertEqual(Transcript.render("Um, we, uh, need Swift 6.2.", traditional: true, clean: true), "We need Swift 6.2.")
+    }
+    func testMixedProductAndEmailBoundaries() {
+        XCTAssertEqual(Transcript.render("我的email是name@example.com請用GPT-5和swiftui。", traditional: true, clean: true),
+                       "我的 email 是 name@example.com 請用 GPT-5 和 SwiftUI。")
+        XCTAssertEqual(Transcript.render("2026年12月13日用macos。", traditional: true, dictionary: "macos = Mac OS", clean: true),
+                       "2026年12月13日用 Mac OS。")
+        XCTAssertEqual(Transcript.render("打開https://example.org/網址。", traditional: true, clean: true), "打開 https://example.org/網址。")
     }
     func testLongestTermWinsAndDoesNotCascade() {
         let rules = "chat = Bad\nchat gpt = ChatGPT\nChatGPT = Wrong\nC++ = $1"

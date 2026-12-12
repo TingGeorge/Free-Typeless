@@ -13,4 +13,5 @@ curl -fsSL --retry 3 --max-time 90 "$base/$clip" -o "$out/mandarin.wav"
 echo "ca730da966181d835e944d0bff60492a44ef476acb65445f1e4fa4baa21b5399  $out/mandarin.wav" | shasum -a 256 -c -
 echo "即將擷取畫面，驗證或下載 Nano（530 MB），並測試冷啟動和第二次轉錄。"
 /usr/bin/time -l dist/Mellow.app/Contents/MacOS/Mellow --check "$out" 2>&1 | tee "$out/report.txt"
+dist/Mellow.app/Contents/MacOS/Mellow --check-idle 2>&1 | tee -a "$out/report.txt"
 if [[ "${1:-}" != --vm ]]; then open "$out"; fi

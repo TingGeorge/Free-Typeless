@@ -13,8 +13,23 @@ extension Controller {
             }
         }
         if result == KERN_SUCCESS {
-            print("Footprint", stage, info.phys_footprint / 1_048_576, "MiB")
+            print("Footprint", stage, info.phys_footprint / 1_048_576,
+                  "MiB, resident", info.resident_size / 1_048_576, "MiB")
         }
+    }
+
+    /// A fresh instance with its normal status item and pressure observers.
+    /// No global event tap, microphone permission request or SwiftUI windows.
+    func checkIdle() async {
+        try? await Task.sleep(for: .seconds(1))
+        reportMemory("menu_only")
+        let start = ProcessInfo.processInfo.systemUptime
+        let before = clock()
+        try? await Task.sleep(for: .seconds(5))
+        let cpu = Double(clock() - before) / Double(CLOCKS_PER_SEC)
+        print(String(format: "Menu idle %.3f s, process CPU %.4f s",
+                     ProcessInfo.processInfo.systemUptime - start, cpu))
+        exit(0)
     }
 
     // Private pasteboard only. Never examine or replace the user's clipboard.
@@ -104,5 +119,17 @@ extension Controller {
         try await Task.sleep(for: .seconds(2))
         let cpu = Double(clock() - before) / Double(CLOCKS_PER_SEC)
         print(String(format: "Diagnostic idle %.3f s, process CPU %.4f s", process.systemUptime - start, cpu))
+        // Separate first-install Core ML compilation from a reload after eviction.
+        let reloadStart = process.systemUptime
+        try await recognizer.begin()
+        let ready = process.systemUptime
+        let textAfterReload = try await recognizer.decode(english, language: .mixed, clean: true)
+        await recognizer.end(success: true)
+        guard textAfterReload.lowercased().contains("meeting"), await recognizer.loadCount == loads + 1 else {
+            throw Failure.message("Model reload check failed.")
+        }
+        print(String(format: "Reload %.3f s, decode %.3f s", ready - reloadStart, process.systemUptime - ready))
+        await recognizer.configure(.compact)
+        guard await !recognizer.hasModel else { throw Failure.message("Save memory did not release the model.") }
     }
 }

@@ -1,4 +1,6 @@
 import Foundation
+import Darwin
+import CoreML
 import CryptoKit
 import FluidAudio
 import DictationCore
@@ -33,9 +35,14 @@ enum AppMessage {
 
 private final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     let report: @Sendable (Int) -> Void
+    // One observer per file. URLSession serializes callbacks on its delegate queue.
+    private var lastReport: TimeInterval = 0
     init(_ report: @escaping @Sendable (Int) -> Void) { self.report = report }
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastReport >= 0.1 else { return }
+        lastReport = now
         report(Int(totalBytesWritten))
     }
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
@@ -56,16 +63,30 @@ enum ModelStore {
         let reader = try FileHandle(forReadingFrom: file)
         defer { try? reader.close() }
         var hash = SHA256()
-        while let data = try reader.read(upToCount: 1 << 20), !data.isEmpty {
-            try Task.checkCancellation()
-            hash.update(data: data)
+        // Reuse one allocation across the entire weight file. Foundation's
+        // autoreleased Data chunks can otherwise outlive this verification.
+        var buffer = [UInt8](repeating: 0, count: 256 * 1024)
+        let fd = reader.fileDescriptor
+        try buffer.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
+            while true {
+                try Task.checkCancellation()
+                let count = Darwin.read(fd, bytes.baseAddress!, bytes.count)
+                if count == 0 { break }
+                if count < 0 {
+                    if errno == EINTR { continue }
+                    throw CocoaError(.fileReadUnknown)
+                }
+                hash.update(bufferPointer: UnsafeRawBufferPointer(start: bytes.baseAddress!, count: count))
+            }
         }
         return hash.finalize().map { String(format: "%02x", $0) }.joined() == entry.sha256
     }
 
     static func install(progress: @escaping @Sendable (Double) -> Void) async throws {
         let fm = FileManager.default
-        let session = URLSession(configuration: .ephemeral)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
         let total = Double(ModelFile.required.reduce(0) { $0 + $1.bytes })
         var completed = 0
@@ -155,7 +176,7 @@ actor Recognizer {
                 let dir = ModelStore.directory
                 return try await CoherePipeline.loadModels(
                     encoderDir: dir, decoderDir: dir, vocabDir: dir, model: .transcribe2Nano,
-                    wordTimestamps: false)
+                    computeUnits: .cpuAndNeuralEngine, wordTimestamps: false)
             }
         }
         do { _ = try await loaded?.value }
@@ -180,7 +201,9 @@ actor Recognizer {
     func prepare() async {
         do {
             try await begin()
-            end(success: true)
+            // Warming after installation is not a completed dictation.
+            users -= 1
+            if users == 0 { schedule(recent: false) }
         } catch { /* Retry on the next explicit dictation. */ }
     }
 

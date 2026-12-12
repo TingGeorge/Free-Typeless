@@ -21,10 +21,11 @@ final class Meter: ObservableObject {
     private var timer: Timer?
 
     func start(_ sampler: Sampler) {
-        stop()
+        timer?.invalidate()
         self.sampler = sampler
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let slow = ProcessInfo.processInfo.isLowPowerModeEnabled || ProcessInfo.processInfo.thermalState.rawValue >= 2
+        let slow = ProcessInfo.processInfo.isLowPowerModeEnabled ||
+            ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
         let timer = Timer(timeInterval: reduced ? 0.16 : 1.0 / (slow ? 15 : 30), repeats: true) { [weak self] _ in
             guard let self, let input = self.sampler else { return }
             let rms = input.meter()
@@ -131,7 +132,8 @@ struct VoiceBar: View {
                     Button(action: state.finish) { Image(systemName: "checkmark") }
                         .buttonStyle(BarButtonStyle(primary: true)).accessibilityLabel("Finish dictation").help("Finish dictation")
                 }
-                .transition(.opacity)
+                // Never crossfade the controls over the text as the capsule contracts.
+                .transition(.identity)
             } else {
                 switch state.mode {
                 case .processing:
@@ -157,6 +159,7 @@ struct VoiceBar: View {
         .font(.system(size: 13, weight: .medium))
         .foregroundStyle(.white)
         .frame(width: state.mode.width, height: Waveform.height)
+        .clipShape(Capsule())
         .background(Color(white: 0.055).opacity(0.97), in: Capsule())
         .overlay(Capsule().strokeBorder(.white.opacity(0.15), lineWidth: 0.75))
         .shadow(color: .black.opacity(0.19), radius: 9, y: 4)
@@ -206,6 +209,7 @@ final class BarController {
                 panel.setFrameOrigin(NSPoint(x: round(frame.midX - 201), y: frame.minY + 5))
             }
             panel.orderFrontRegardless()
+            panel.contentView?.layoutSubtreeIfNeeded()
             state.visible = true
         }
         if let duration {

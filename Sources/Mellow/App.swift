@@ -77,6 +77,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, Obser
         }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(sleeping(_:)),
             name: NSWorkspace.willSleepNotification, object: nil)
+        if CommandLine.arguments.contains("--check-idle") {
+            diagnostics = true
+            Task { await checkIdle() }
+            return
+        }
         refresh()
         if !ready || !settings.bool(forKey: "shown") { openSettings() }
     }
@@ -169,6 +174,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, Obser
 
     @objc private func powerChanged(_ notification: Notification) {
         let process = ProcessInfo.processInfo
+        if phase == .holding || phase == .locked, let active = bar.state.meter.sampler {
+            bar.state.meter.start(active)
+        }
         if process.isLowPowerModeEnabled || process.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue {
             shedMemory()
         }
@@ -206,6 +214,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, Obser
     func fetch() {
         if let download { download.cancel(); return }
         guard session.phase == .idle else { return }
+        let firstInstall = !installed
         progress = 0
         errorMessage = nil
         download = Task {
@@ -219,7 +228,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, Obser
                     }
                 }
                 installed = ModelStore.installed
-                if installed && policy != .compact && !ProcessInfo.processInfo.isLowPowerModeEnabled {
+                let system = ProcessInfo.processInfo
+                if firstInstall && installed && mic && trusted && policy != .compact &&
+                    !system.isLowPowerModeEnabled && system.thermalState == .nominal {
                     Task { await recognizer.prepare() }
                 }
             } catch {
