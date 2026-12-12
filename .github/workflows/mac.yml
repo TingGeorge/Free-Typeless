@@ -1,0 +1,50 @@
+name: Mellow on Apple Silicon
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check runner
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          xcrun swift --version
+          test "$(uname -m)" = arm64
+      - name: Build and sign
+        run: bash Build.command --check
+      - name: Run tests, capture SwiftUI and transcribe with Core ML
+        run: bash Verify.command --vm
+      - name: Collect visual checks and reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Native-checks
+          path: |
+            Checks/**/*.png
+            Checks/**/*.txt
+          if-no-files-found: warn
+      - name: Package and verify
+        run: |
+          ditto -c -k --keepParent dist/Mellow.app Mellow.zip
+          ditto -x -k Mellow.zip "$RUNNER_TEMP/check"
+          codesign --verify --strict --verbose "$RUNNER_TEMP/check/Mellow.app"
+          shasum -a 256 Mellow.zip > SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mellow-arm64
+          path: |
+            Mellow.zip
+            SHA256.txt
