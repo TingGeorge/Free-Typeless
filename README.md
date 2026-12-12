@@ -15,7 +15,7 @@
 |:---:|:---:|:---:|
 | ![Starting](Docs/Starting.png) | ![Hands-free](Docs/Hands-free.png) | ![Transcribing](Docs/Transcribing.png) |
 
-[查看原生測試結果與已知限制](Verification.md) · [辨識中的主畫面](Docs/Processing.png)
+[錄音條動畫取樣](Docs/VoiceBar27.mp4) · [辨識中的主畫面](Docs/Processing.png) · [模型與記憶體設定](Docs/Settings.png) · [原生實測與已知限制](Verification.md)
 
 ## 在 MacBook 上使用
 
@@ -64,7 +64,9 @@
 
 ## 測試及錄製
 
-在原始碼目錄執行 `bash Verify.command`。會先重新建置並驗證 Release 版 App。腳本執行 Swift 測試、下載並校驗約 0.8 MB 的[公開華語錄音](https://huggingface.co/csukuangfj/sherpa-onnx-cohere-transcribe-2.0-nano-int8/blob/e8087fbfca7657daa7b26e19b91f4c4ce4f366ac/test_wavs/cmn_hans_cn-1759__row_000709.wav)，用 macOS 的 say 產生英文音檔、透過 NSHostingView 擷取設定與各狀態的靜態圖、驗證或下載模型，檢查 Core ML 英語冷啟動及重複推論、華語轉繁體、兩種語言的拼接音訊和原生文字欄位插入。報告放在 `Checks/`。請確保 Mac 有可用的英文系統語音。首次和第二次呼叫的秒數不包括麥克風或插入文字耗時。沒有麥克風或輔助使用權限也可執行此檢查。
+在原始碼目錄執行 `bash Verify.command`。腳本會重新建置 Release 版 App、執行 Swift 測試、下載並校驗約 0.8 MB 的[公開華語錄音](https://huggingface.co/csukuangfj/sherpa-onnx-cohere-transcribe-2.0-nano-int8/blob/e8087fbfca7657daa7b26e19b91f4c4ce4f366ac/test_wavs/cmn_hans_cn-1759__row_000709.wav)，再用 macOS 的 say 產生英文音檔，擷取各狀態的靜態圖，驗證或下載模型。請確保 Mac 有可用的英文系統語音。這些檢查不需要麥克風或輔助使用權限。
+
+報告放在 `Checks/`。可從 `report.txt` 分開查看首次載入、連續十次短句、長停頓中英音訊、取消、釋放後重新載入、原生文字欄位和獨立剪貼簿測試。第一次和後續推論時間不含麥克風和貼上。腳本最後以 `--check-idle` 啟動全新程序，建立選單列項目及系統通知觀察器，無全域鍵盤監聽、模型、麥克風或視窗，記錄程序的實體記憶體、常駐集和五秒內的 CPU 時間。這項基準只能比較相同條件下的待機開銷。
 
 ### GitHub Actions
 

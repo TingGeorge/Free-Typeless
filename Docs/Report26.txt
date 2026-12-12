@@ -1,0 +1,44 @@
+Version 26.7.3 (Build 25G342)
+已輸出 SwiftUI 畫面。正在驗證模型檔案…
+Footprint before_download 80 MiB, resident 143 MiB
+Footprint after_verification 65 MiB, resident 139 MiB
+sample.aiff 46594 samples, peak 0.760626
+Footprint before_model 65 MiB, resident 140 MiB
+cold 11.655 s Please move the design meeting to 3 tomorrow afternoon.
+warm 0.972 s Please move the design meeting to 3 tomorrow afternoon.
+Footprint after_warm 58 MiB, resident 1125 MiB
+System Reduce Motion: true
+First processing frame: 96
+End of transcription: 109
+In-memory Option events passed.
+mandarin.wav 400320 samples, peak 0.14648438
+中文 在俄亥俄州辛辛那提示以北約十五英里的
+雙語 在俄亥俄州辛辛那提示以北約15英里的。Please move the design meeting to 3 tomorrow afternoon.
+原生文字欄位替換通過
+Private pasteboard restore and conflict checks passed.
+Warm stream n=10 median 0.526 s max 0.725 s
+Loads before/after repeated use: 1 1
+Footprint after_10 69 MiB, resident 1152 MiB
+Long stream: 在俄亥俄州辛辛那提市以北約15英里的。 Please move the design meeting to three tomorrow afternoon.
+Footprint released 71 MiB, resident 179 MiB
+Diagnostic idle 2.137 s, process CPU 0.0013 s
+Reload 0.273 s, decode 0.583 s
+Core ML 轉錄檢查通過。快捷鍵與跨 App 輸入請另行驗收。
+       50.29 real        22.61 user         5.88 sys
+          1237729280  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              177493  page reclaims
+               68766  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                  15  messages sent
+                  15  messages received
+                   0  signals received
+                2293  voluntary context switches
+               67799  involuntary context switches
+           215634432  peak memory footprint
+Footprint menu_only 10 MiB, resident 65 MiB
+Menu idle 5.427 s, process CPU 0.0429 s
