@@ -2,19 +2,22 @@ import AppKit
 import ApplicationServices
 import DictationCore
 
-/// Main run loop only. Ignore synthesized function flags from arrows, brightness and media keys.
+/// Main run loop only. Mouse clicks invalidate pending modifier taps, but always pass through.
 final class HotKey {
     var send: (Session.Event) -> Void = { _ in }
     var active: () -> Bool = { false }
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var shortcut = Shortcut()
+    func select(_ trigger: Shortcut.Trigger) {
+        if shortcut.trigger != trigger { shortcut = Shortcut(trigger) }
+    }
     var listening: Bool { tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false }
 
     func install() {
         guard AXIsProcessTrusted() else { return }
         if let tap, CFMachPortIsValid(tap) { CGEvent.tapEnable(tap: tap, enable: true); return }
-        let mask = [CGEventType.flagsChanged, .keyDown, .keyUp].reduce(CGEventMask(0)) {
+        let mask = [CGEventType.flagsChanged, .keyDown, .keyUp, .leftMouseDown, .rightMouseDown, .otherMouseDown].reduce(CGEventMask(0)) {
             $0 | (CGEventMask(1) << $1.rawValue)
         }
         let callback: CGEventTapCallBack = { _, type, event, ptr in
@@ -43,13 +46,18 @@ final class HotKey {
         } else {
             let code = event.getIntegerValueField(.keyboardEventKeycode)
             switch type {
+            case .flagsChanged where code == 58 || code == 61:
+                let other: CGEventFlags = [.maskControl, .maskShift, .maskCommand, .maskSecondaryFn]
+                input = .option(code: code, down: event.flags.contains(.maskAlternate),
+                                modified: !event.flags.intersection(other).isEmpty,
+                                timestamp: Double(event.timestamp) / 1e9)
             case .flagsChanged where code == 63:
                 let modified = !event.flags.intersection([.maskCommand, .maskAlternate, .maskControl, .maskShift]).isEmpty
                 input = .fn(down: event.flags.contains(.maskSecondaryFn), modified: modified,
                             timestamp: Double(event.timestamp) / 1e9)
             case .keyDown: input = .press(code)
             case .keyUp: input = .release(code)
-            default: return false
+            default: input = .interrupt
             }
         }
         let result = shortcut.handle(input, active: active())

@@ -60,7 +60,7 @@ enum ModelStore {
                 let (temp, response) = try await session.download(from: url, delegate: observer)
                 defer { try? fm.removeItem(at: temp) }
                 guard (response as? HTTPURLResponse)?.statusCode == 200, try valid(temp, entry: entry) else {
-                    throw Failure.message("模型檔案不完整，請確認網路後重試。")
+                    throw Failure.message("Incomplete model. Check your connection and retry.")
                 }
                 try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                 if fm.fileExists(atPath: file.path) { try fm.removeItem(at: file) }
@@ -115,7 +115,7 @@ actor Recognizer {
 
     func recognize(_ samples: [Float], language: DictationCore.Language, clean: Bool) async throws -> String {
         guard samples.count >= 3200, !CoherePipeline.isEffectivelySilent(samples[...]) else {
-            throw Failure.message("沒有聽清楚，請再說一次")
+            throw Failure.message("No speech detected. Please try again.")
         }
         eviction?.cancel()
         generation += 1
@@ -132,10 +132,10 @@ actor Recognizer {
             skipSilentWindows: true, maxConcurrency: 1)
         try Task.checkCancellation()
         guard result.cappedWindows == 0 else {
-            throw Failure.message("語句過長，請分成幾句再試")
+            throw Failure.message("Try a shorter recording.")
         }
         guard !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw Failure.message("沒有聽清楚，請再說一次")
+            throw Failure.message("No speech detected. Please try again.")
         }
         return result.text
     }

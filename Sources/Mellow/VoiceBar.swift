@@ -8,7 +8,7 @@ enum Presentation: Equatable {
     var width: CGFloat {
         switch self {
         case .processing: return Waveform.compactWidth
-        case .notice(let text): return min(360, max(134, CGFloat(text.count * 14 + 36)))
+        case .notice(let text): return min(360, max(134, CGFloat(text.count * 8 + 36)))
         case .recover: return 246
         default: return Waveform.width
         }
@@ -63,7 +63,7 @@ struct Wave: View {
             }
         }
         .frame(width: locked ? 61 : 79, height: 28)
-        .accessibilityLabel("正在收音")
+        .accessibilityLabel("Listening")
     }
 }
 
@@ -101,9 +101,9 @@ struct VoiceBar: View {
             if state.mode.recording {
                 HStack(spacing: 3) {
                     Button(action: state.cancel) { Image(systemName: "xmark") }
-                        .buttonStyle(BarButtonStyle(primary: false)).accessibilityLabel("取消聽寫")
+                        .buttonStyle(BarButtonStyle(primary: false)).accessibilityLabel("Cancel dictation")
                     if state.mode == .starting {
-                        Text("準備中").frame(width: 79)
+                        Text("Starting…").frame(width: 79)
                     } else {
                         HStack(spacing: 4) {
                             if state.mode == .locked {
@@ -113,7 +113,7 @@ struct VoiceBar: View {
                         }.frame(width: 79)
                     }
                     Button(action: state.finish) { Image(systemName: "checkmark") }
-                        .buttonStyle(BarButtonStyle(primary: true)).accessibilityLabel("完成聽寫")
+                        .buttonStyle(BarButtonStyle(primary: true)).accessibilityLabel("Finish dictation")
                 }
                 .transition(.opacity)
             } else {
@@ -121,13 +121,13 @@ struct VoiceBar: View {
                 case .processing:
                     HStack(spacing: 8) {
                         if !reduced { BusyRing() }
-                        Text("辨識中")
+                        Text("Transcribing")
                     }.fixedSize()
                 case .notice(let message): Text(message).lineLimit(1).minimumScaleFactor(0.85)
                 case .recover:
                     HStack(spacing: 12) {
-                        Text("未輸入，文字已保留")
-                        Button("複製", action: state.copy).buttonStyle(.plain)
+                        Text("Couldn’t insert text")
+                        Button("Copy", action: state.copy).buttonStyle(.plain)
                             .padding(.horizontal, 12).padding(.vertical, 5)
                             .background(.white.opacity(0.18), in: Capsule())
                     }.fixedSize()
@@ -147,7 +147,7 @@ struct VoiceBar: View {
         .animation(reduced ? nil : .smooth(duration: 0.20), value: state.mode.width)
         .animation(reduced ? nil : .easeOut(duration: 0.15), value: state.visible)
         .frame(width: 402, height: 84)
-        .accessibilityLabel(state.mode == .locked ? "免按住聽寫" : "Mellow")
+        .accessibilityLabel(state.mode == .locked ? "Hands-free dictation" : "Mellow")
     }
 }
 

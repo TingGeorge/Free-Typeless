@@ -1,22 +1,24 @@
 # Mellow
 
-給 Apple Silicon Mac 的本機聽寫工具。SwiftUI、AppKit、AVFoundation、Core ML。以 Typeless 公開的桌面聽寫流程為參考，採用獨立圖示和繁體中文介面。目標系統為 macOS 26 和 27，維持相同原始碼和公開 API。優先支援中英混說、快速輸入、免按住聽寫，未包含 Typeless 的雲端改寫、翻譯、語音問答或帳號同步。
+給 Apple Silicon Mac 的本機聽寫工具。SwiftUI、AppKit、AVFoundation、Core ML。以 Typeless 公開的桌面聽寫流程為參考，採用獨立圖示和英文介面。目標系統為 macOS 26 和 27，維持相同原始碼和公開 API。優先支援中英混說、快速輸入、免按住聽寫，未包含 Typeless 的雲端改寫、翻譯、語音問答或帳號同步。
 
 ## 在 MacBook 上使用
 
 1. 解壓縮到你有寫入權限的資料夾。需要原生 Apple Silicon 終端機、macOS 14 以上，以及 Swift 6.2 或更新的 Apple 開發工具（例如 Xcode 26）。若尚未安裝，可在「終端機」輸入 `xcode-select --install`，安裝完成後用 `xcrun swift --version` 確認。舊版系統不一定可安裝所需工具鏈。
 2. 在「終端機」輸入 `cd `（包含空格），把解壓後的 Mellow 資料夾拖進視窗，按 Return，接著執行 `bash Build.command`。第一次建置要連線取得 Swift 套件。完成後 Finder 會選取 `dist/Mellow.app`。這是本機 ad hoc 簽章，未經 Apple 公證。請把它移到「應用程式」後開啟，再授權。毋須關閉 Gatekeeper。
-3. 允許「麥克風」及「輔助使用」。如果按鍵沒有反應，請確認「隱私權與安全性」內已勾選 Mellow，必要時也檢查「輸入監控」。回到 Mellow 按「重新檢查權限」。重建後若 macOS 不認得舊的授權，請移除舊項目，再加入新版並重開。
-4. 按「下載模型」。從 Hugging Face 取得 11 個檔案共 529,766,194 bytes，逐一校驗 SHA-256。中斷後重試會沿用已完成且通過校驗的檔案。Mac 執行時只需要 App 和本機模型，無須 Python、帳號或 API 金鑰。
-5. 在「系統設定 → 鍵盤」將按下地球鍵的動作設成「不執行任何動作」。若系統聽寫也用 Fn，請換掉系統聽寫的快捷鍵。點入備忘錄的文字欄位開始測試。
+3. 允許「麥克風」及「輔助使用」。如果按鍵沒有反應，請確認「隱私權與安全性」內已勾選 Mellow，必要時也檢查「輸入監控」。回到 Mellow 按「Refresh access」。重建後若 macOS 不認得舊的授權，請移除舊項目，再加入新版並重開。
+4. 按「Download」。從 Hugging Face 取得 11 個檔案共 529,766,194 bytes，逐一校驗 SHA-256。中斷後重試會沿用已完成且通過校驗的檔案。Mac 執行時只需要 App 和本機模型，無須 Python、帳號或 API 金鑰。
+5. 開啟備忘錄，點進文字欄位。快速輕按同一邊的 ⌥ Option 兩下，看到波形後說話，再快速雙按一次。左、右 Option 均可，無須更改地球鍵設定。
 
 | 操作 | 結果 |
 |---|---|
-| 按住 Fn，看到波形後說話，放開 | 辨識並輸入原位置 |
-| 輕點 Fn（少於 240 毫秒），或按住 Fn 時按空白鍵 | 鎖定錄音，放開後繼續收音 |
-| 再按 Fn 或點 ✓ | 完成免按住錄音 |
+| 快速雙按同一邊的 Option | 開始免按住聽寫。每次按下不超過 250 毫秒，兩次放開間隔不超過 360 毫秒 |
+| 再次雙按 Option 或點 ✓ | 辨識並輸入原位置 |
 | Esc 或點 × | 取消錄音。辨識中也可用 Esc 丟棄輸出 |
 | 選單列波形圖示 | 設定、複製與清除最近一次聽寫、結束 |
+| Settings → Keyboard shortcut → Hold fn | 選用按住 Fn 說話、放開完成。輕點 Fn 或 Fn 加空白鎖定，再按 Fn 完成 |
+
+只在選用 Fn 模式時，建議於系統鍵盤設定將地球鍵動作設為「不執行任何動作」，避免與系統快捷鍵衝突。雙按 Option 模式會把修飾鍵傳給前景 App，若其他工具也在使用這個手勢，請關閉其中一個。
 
 每次最多約 10 分鐘。模型使用 35 秒視窗，長音訊依停頓切段。超出解碼上限會提示重試。建議長篇分段講。若錄音裝置中斷，重新選取系統輸入裝置後再試。
 
@@ -24,7 +26,7 @@
 
 - 預設使用 [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) 0.45B 的 [FluidInference Core ML 轉換版](https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml)，採 q8 encoder v3 和 FP16 decoder v4。選用更新的匯出版本以避開舊版在部分 M2 Pro Neural Engine 上的數值問題。模型權重另行下載，授權為 Apache-2.0。
 - [FluidAudio](https://github.com/FluidInference/FluidAudio/tree/0e7a107c0926cc8d875bf0e46d91439af4415ac0) 的 Cohere 支援仍屬 Beta。固定套件版本並停用 TTS、說話者分離及 NeMo 預設功能。推論在本機進行，預設不做時間戳記。冷啟動時需要載入模型，開始錄音後稍候預載，閒置 90 秒釋放 App 持有的模型參照。系統快取與實際佔用由 Core ML 管理。
-- 預設語言為自動偵測。clean 模式會嘗試移除口頭禪及重複詞，未加入第二個語言模型。中文透過 Foundation 的 Simplified-Traditional 轉換，這不保證每個地區用詞都精準。遇到短句誤判可手動選中文或英文。專有名詞可在詞典加入 `get hub = GitHub` 這類規則。詞典在轉錄完成後才替換，不會改變聲學辨識。
+- 預設語言為自動偵測。clean 模式會嘗試移除口頭禪及重複詞，未加入第二個語言模型。中文透過 Foundation 的 Simplified-Traditional 轉換，這不保證每個地區用詞都精準。遇到短句誤判可手動選中文或英文。專有名詞可在 Dictionary 的 Heard as 欄填入 `get hub`，Replace with 欄填入 `GitHub`，按 Add 儲存。詞典在轉錄完成後才替換，不會改變聲學辨識。
 - 錄音只在記憶體處理，最近一次辨識文字在結束時清除。自行輸入的試用區文字會留在該視窗直到修改或結束。設定和詞典在本機偏好設定中保存。模型位於 `~/Library/Application Support/Mellow/Nano/`。App 無分析追蹤或遠端聽寫服務。
 - 優先用輔助使用 API 插入文字。部分編輯器需要暫時使用系統剪貼簿並送出 ⌘V。若剪貼簿未再變動，約 0.55 秒後還原，期間剪貼簿管理工具仍可能讀取文字。偵測到敏感剪貼簿類型或過大內容時略過貼上。系統密碼欄、部分瀏覽器或自訂編輯器可能無法直接輸入。若原焦點或可讀取的選取範圍改變，改提供複製。送出貼上指令後無法保證目標已接收，請由選單列取回最近一段。
 
@@ -53,9 +55,9 @@ bash Scripts/VMPal.sh "你的 26 測試機名稱" "你的 27 測試機名稱"
 
 ### 仍需真人操作的驗收
 
-在每個系統用 Shift-Command-5 選取要錄製的區域，只用測試文字。虛擬機可能攔截 Fn 或未暴露實體 Neural Engine，快捷鍵及能耗要再用 M2 Pro 本機確認。
+在每個系統用 Shift-Command-5 選取要錄製的區域，只用測試文字。虛擬機可能攔截 Option 或 Fn 或未暴露實體 Neural Engine，快捷鍵及能耗要再用 M2 Pro 本機確認。
 
-1. 分別在備忘錄、Safari 可編輯欄位及常用聊天程式，測試按住、輕點、Fn 加空白、Esc 和點擊取消。確認游標不跳、沒有重複貼上或更換輸入法。
+1. 分別在備忘錄、Safari 可編輯欄位及常用聊天程式，測試快速雙按左右 Option、一般 Option 組合鍵、Esc、點擊取消及選用的 Fn 模式。確認游標不跳、沒有重複貼上或更換輸入法。
 2. 說「明天的 design review 改到下午三點」，另測英文短句、含語助詞的華語、含產品名稱及超過 35 秒的中英混說。記錄漏字、標點、專有名詞和結尾。
 3. 辨識途中移動游標或換 App，確認不會貼到新位置。以無敏感資料的剪貼簿測還原。斷網重新啟動，再測一次。
 4. 測試全螢幕、多顯示器、深淺色和「減少動態效果」。觀察開始、完成、取消及迅速重按的過渡，確認底部面板不會搶焦點。

@@ -2,85 +2,56 @@ import SwiftUI
 import DictationCore
 
 enum Page: String, CaseIterable {
-    case home = "聽寫", words = "個人詞典", preferences = "設定"
+    case home = "Dictation", words = "Dictionary", preferences = "Settings"
     var icon: String {
         switch self {
         case .home: return "waveform"
-        case .words: return "character.book.closed"
+        case .words: return "book.closed"
         case .preferences: return "slider.horizontal.3"
         }
     }
 }
 
-struct Mark: View {
-    var body: some View {
-        HStack(spacing: 2.5) {
-            ForEach([7,15,22,12,17], id: \.self) { height in
-                Capsule().fill(.white).frame(width: 3, height: CGFloat(height))
-            }
-        }
-        .frame(width: 38, height: 38)
-        .background(LinearGradient(colors: [Color(white: 0.25), Color(white: 0.06)],
-                                  startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 11))
-    }
-}
-
-private struct Card: ViewModifier {
-    func body(content: Content) -> some View {
-        content.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 15))
-            .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(.primary.opacity(0.08)))
-    }
-}
-
 struct Dashboard: View {
     @ObservedObject var app: Controller
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.colorScheme) private var scheme
     @AppStorage("clean") private var clean = true
     @AppStorage("traditional") private var traditional = true
     @AppStorage("language") private var language = Language.mixed.rawValue
-    @AppStorage("dictionary") private var dictionary = ""
     @State private var sample = ""
-    @Environment(\.accessibilityReduceMotion) var reduced
+    @FocusState private var editing: Bool
+    private var dark: Bool { scheme == .dark }
+    private var option: Bool { app.trigger == .option }
+    private var status: String {
+        if app.progress != nil { return "Installing" }
+        if !app.ready { return "Setup required" }
+        if app.phase == .processing { return "Transcribing" }
+        return app.phase == .idle ? "Ready" : "Listening"
+    }
+
     var body: some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 10) {
-                    Mark()
-                    Text("Mellow").font(.system(size: 20, weight: .semibold, design: .rounded))
-                }.padding(.leading, 8).padding(.bottom, 26)
-                ForEach(Page.allCases, id: \.self) { section in
-                    Button {
-                        withAnimation(reduced ? nil : .easeOut(duration: 0.15)) { app.page = section }
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: section.icon).frame(width: 19)
-                            Text(section.rawValue)
-                        }
-                        .font(.system(size: 14, weight: app.page == section ? .semibold : .regular))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12).frame(height: 38)
-                        .background(.primary.opacity(app.page == section ? 0.075 : 0), in: RoundedRectangle(cornerRadius: 9))
-                        .contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                }
-                Spacer()
-                Label("本機辨識", systemImage: "lock.shield").font(.callout).foregroundStyle(.secondary)
-                    .padding(.leading, 10)
-            }
-            .padding(.horizontal, 15).padding(.top, 54).padding(.bottom, 25)
-            .frame(width: 185).background(.regularMaterial)
-            Divider()
-            VStack(alignment: .leading, spacing: 18) {
+            sidebar
+            Rectangle().fill(.primary.opacity(0.07)).frame(width: 1)
+            VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Text(app.page.rawValue).font(.system(size: 25, weight: .bold))
+                    Text(app.page.rawValue).font(.system(size: 27, weight: .bold)).tracking(-0.9)
                     Spacer()
-                    Circle().fill(app.ready ? Color.mint : .orange).frame(width: 7, height: 7)
-                    Text(app.ready ? "準備就緒" : "尚未設定").font(.callout).foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        Circle().fill(app.ready ? Color(red: 0.12, green: 0.72, blue: 0.5) : Color.orange)
+                            .frame(width: 7, height: 7)
+                        Text(status).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 11).frame(height: 26)
+                    .overlay(Capsule().strokeBorder(.primary.opacity(0.10)))
                 }
+                .frame(height: 36).padding(.bottom, 22)
                 switch app.page {
-                case .home: if app.ready { home } else { setup }
-                case .words: words
+                case .home:
+                    DictationBanner(phase: app.phase, setup: !app.ready, option: option)
+                    if app.ready { home } else { setup }
+                case .words: DictionaryPane()
                 case .preferences: preferences
                 }
                 Spacer(minLength: 0)
@@ -88,142 +59,193 @@ struct Dashboard: View {
                     Text(message).font(.caption).foregroundStyle(.orange).lineLimit(2).textSelection(.enabled)
                 }
             }
-            .padding(.horizontal, 34).padding(.top, 52).padding(.bottom, 22)
+            .padding(.horizontal, 38).padding(.top, 39).padding(.bottom, 22)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Palette.paper(dark))
         }
-        .background(Color(nsColor: .windowBackgroundColor))
-        .frame(width: 780, height: 544).ignoresSafeArea()
+        .frame(width: 872, height: 610).ignoresSafeArea()
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                Mark()
+                Text("Mellow").font(.system(size: 20, weight: .bold)).tracking(-0.7)
+            }.padding(.leading, 9).padding(.bottom, 26)
+            ForEach(Page.allCases, id: \.self) { page in
+                PageButton(page: page, selected: app.page == page) {
+                    guard app.page != page else { return }
+                    withAnimation(reduced ? nil : .easeOut(duration: 0.14)) { app.page = page }
+                }
+            }
+            Spacer()
+            VStack(alignment: .leading, spacing: 7) {
+                Label("On this Mac", systemImage: "lock.shield")
+                    .font(.system(size: 12.5, weight: .medium))
+                Text("Audio stays on device.")
+                    .foregroundStyle(.secondary).font(.system(size: 12))
+            }.padding(.horizontal, 10).padding(.bottom, 2)
+        }
+        .padding(.horizontal, 14).padding(.top, 56).padding(.bottom, 24)
+        .frame(width: 193).background(Palette.rail(dark))
     }
 
     @ViewBuilder private var home: some View {
-        HStack(spacing: 22) {
-            Text("fn").font(.system(size: 23, weight: .medium, design: .rounded))
-                .frame(width: 68, height: 62)
-                .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.13)))
-                .offset(y: app.phase == .holding && !reduced ? 3 : 0)
-                .animation(.easeOut(duration: 0.1), value: app.phase)
-            VStack(alignment: .leading, spacing: 8) {
-                Text("按住說話，放開輸入").font(.system(size: 18, weight: .semibold))
-                Text("輕點 Fn 開始免按住聽寫，再按一次完成。\n按 Esc 可以取消。")
-                    .foregroundStyle(.secondary).lineSpacing(3)
+        HStack {
+            SectionTitle("Try it here")
+            Spacer()
+            if !sample.isEmpty {
+                Button("Clear") { sample = "" }.buttonStyle(.plain).foregroundStyle(.secondary)
             }
-        }.padding(6).modifier(Card())
-        Text("試著說一句").font(.headline)
-        TextEditor(text: $sample).font(.system(size: 16)).scrollContentBackground(.hidden)
+        }.frame(height: 22).padding(.top, 26).padding(.bottom, 11)
+        TextEditor(text: $sample)
+            .font(.system(size: 15))
+            .scrollContentBackground(.hidden).focused($editing)
             .overlay(alignment: .topLeading) {
                 if sample.isEmpty {
-                    Text("點這裡試試「明天的 design review 改到下午三點。」").font(.system(size: 15))
-                        .padding(.leading, 5).foregroundStyle(.secondary).allowsHitTesting(false)
+                    Text(editing ? (option ? "Double-tap Option and start speaking…" : "Hold fn and start speaking…") :
+                            "Click here to try dictation…")
+                        .font(.system(size: 15)).foregroundStyle(.secondary).padding(.leading, 5)
+                        .allowsHitTesting(false)
                 }
-            }.frame(height: 83).modifier(Card())
-            .accessibilityLabel("聽寫測試區")
-        HStack {
-            Text("最近一次").font(.headline)
+            }
+            .frame(height: 77).padding(14).modifier(Surface(focused: editing))
+            .accessibilityLabel("Dictation practice area")
+        HStack(spacing: 7) {
+            if option { Key("⌥"); Key("⌥"); Text("Start or finish") }
+            else { Key("fn"); Text("Tap for hands-free") }
             Spacer()
-            Button("清除") { app.clearLatest() }.disabled(app.latest.isEmpty || app.phase != .idle)
-            Button("複製") { app.copyLatest() }.disabled(app.latest.isEmpty || app.phase != .idle)
+            Key("esc")
+            Text("Cancel")
+        }.font(.system(size: 12)).foregroundStyle(.secondary).padding(.vertical, 14)
+        Divider().opacity(0.7)
+        HStack {
+            SectionTitle("Last dictation")
+            Spacer()
+            if !app.latest.isEmpty {
+                Button { app.copyLatest() } label: { Label("Copy", systemImage: "doc.on.doc") }
+                    .buttonStyle(MinorAction()).disabled(app.phase != .idle)
+                Button { app.clearLatest() } label: { Image(systemName: "trash") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).padding(.leading, 7)
+                    .accessibilityLabel("Clear last dictation").disabled(app.phase != .idle)
+            }
+        }.frame(height: 30).padding(.top, 14)
+        if app.latest.isEmpty {
+            Text("Only your most recent text is kept, until you quit Mellow.")
+                .font(.system(size: 13)).foregroundStyle(.secondary).padding(.top, 3)
+        } else {
+            ScrollView {
+                Text(app.latest).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    .lineSpacing(3)
+            }.frame(height: 46).padding(.top, 4)
         }
-        Text(app.latest.isEmpty ? "只暫存最近一段文字，結束 Mellow 就會清除。" : app.latest)
-            .foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)
     }
 
     @ViewBuilder private var setup: some View {
-        Text("開啟兩項權限並下載模型，就能開始離線聽寫。").foregroundStyle(.secondary)
-        VStack(spacing: 16) {
-            row("mic", "麥克風", "只在聽寫時收音，不儲存錄音。", app.mic) { app.permission(audio: true) }
-            Divider()
-            row("keyboard", "輔助使用", "接收 Fn 快捷鍵，將文字輸入目前欄位。", app.trusted) { app.permission(audio: false) }
-            Divider()
-            model
-        }.modifier(Card())
-        Text("到「系統設定 → 鍵盤」，把「按下 🌐 鍵」設為「不執行任何動作」，以免同時切換輸入法。")
-            .foregroundStyle(.secondary).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
         HStack {
-            Button("打開鍵盤設定") { openKeyboard() }
+            SectionTitle("Get started")
             Spacer()
-            Button("重新檢查權限") { app.refresh() }
-        }
+            Text("\([app.mic, app.trusted, app.installed].filter { $0 }.count) of 3")
+                .foregroundStyle(.secondary).font(.callout.monospacedDigit())
+        }.padding(.top, 24).padding(.bottom, 5)
+        permission("mic", "Microphone", "Capture audio only while you dictate.", app.mic, audio: true)
+        Divider()
+        permission("keyboard", "Accessibility", "Use your shortcut and type into other apps.", app.trusted, audio: false)
+        Divider()
+        model
+        HStack {
+            Button("Refresh access") { app.refresh() }.buttonStyle(MinorAction())
+            Spacer()
+            if app.trusted && app.mic && !app.installed {
+                Text("Download once to work offline.").foregroundStyle(.secondary)
+            }
+        }.padding(.top, 15)
     }
 
-    private func row(_ icon: String, _ title: String, _ detail: String, _ done: Bool,
-                     perform: @escaping () -> Void) -> some View {
+    private func permission(_ icon: String, _ title: String, _ detail: String, _ done: Bool, audio: Bool) -> some View {
         HStack(spacing: 13) {
-            Image(systemName: icon).font(.system(size: 17)).frame(width: 24)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(title).fontWeight(.medium)
-                Text(detail).font(.callout).foregroundStyle(.secondary)
-            }
+            tile(icon)
+            caption(title, detail)
             Spacer()
-            if done { Image(systemName: "checkmark.circle.fill").foregroundStyle(.mint).font(.title3) }
-            else { Button("允許", action: perform) }
-        }.frame(minHeight: 48)
+            if done { Image(systemName: "checkmark.circle.fill").font(.title3).foregroundStyle(.green) }
+            else { Button("Allow") { app.permission(audio: audio) }.buttonStyle(MinorAction()) }
+        }.frame(height: 69)
+    }
+
+    private func tile(_ name: String) -> some View {
+        Image(systemName: name).font(.system(size: 16, weight: .medium))
+            .frame(width: 36, height: 36)
+            .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func caption(_ title: String, _ description: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.system(size: 13.5, weight: .medium))
+            Text(description).font(.system(size: 12.5)).foregroundStyle(.secondary)
+        }
     }
 
     private var model: some View {
-        VStack(spacing: 9) {
-            HStack(spacing: 13) {
-                Image(systemName: "cpu").font(.system(size: 17)).frame(width: 24)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Cohere Transcribe 2 Nano").fontWeight(.medium)
+        HStack(spacing: 13) {
+            tile("cpu")
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Cohere Transcribe 2 Nano").font(.system(size: 13.5, weight: .medium))
+                if let progress = app.progress {
+                    HStack(spacing: 10) {
+                        ProgressView(value: progress).frame(width: 170)
+                        Text(progress, format: .percent.precision(.fractionLength(0)))
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                } else {
                     Text("0.45B  ·  Core ML  ·  530 MB").font(.callout).foregroundStyle(.secondary)
                 }
-                Spacer()
-                Button(app.progress != nil ? "取消" : (app.installed ? "驗證檔案" : "下載模型")) { app.fetch() }
-                    .disabled(app.phase != .idle)
             }
-            if let progress = app.progress {
-                HStack {
-                    ProgressView(value: progress)
-                    Text(progress, format: .percent.precision(.fractionLength(0)))
-                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private var words: some View {
-        Text("修正常用名字、品牌和專有名詞。每行一組，左邊寫辨識結果，右邊寫要輸出的文字。")
-            .foregroundStyle(.secondary).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
-        TextEditor(text: $dictionary).font(.body.monospaced()).scrollContentBackground(.hidden)
-            .overlay(alignment: .topLeading) {
-                if dictionary.isEmpty {
-                    Text("get hub = GitHub\n麥克書 = MacBook").foregroundStyle(.secondary)
-                        .padding(.leading, 5).allowsHitTesting(false)
-                }
-            }.frame(height: 240).modifier(Card()).accessibilityLabel("自訂詞彙")
-        Text("詞典會儲存在這台 Mac，於辨識後套用。").foregroundStyle(.secondary)
+            Spacer()
+            Button(app.progress != nil ? "Cancel" : (app.installed ? "Verify files" : "Download")) { app.fetch() }
+                .buttonStyle(MinorAction(prominent: !app.installed && app.progress == nil))
+                .disabled(app.phase != .idle)
+        }.frame(height: 69)
     }
 
     @ViewBuilder private var preferences: some View {
-        VStack(spacing: 14) {
+        SectionTitle("Input").padding(.bottom, 9)
+        VStack(spacing: 0) {
             HStack {
-                Text("說話語言")
+                Text("Keyboard shortcut")
                 Spacer()
-                Picker("說話語言", selection: $language) {
+                Picker("Keyboard shortcut", selection: $app.trigger) {
+                    ForEach(Shortcut.Trigger.allCases, id: \.self) { Text($0.title).tag($0) }
+                }.labelsHidden().fixedSize().disabled(app.phase != .idle)
+            }.frame(height: 52)
+            Divider()
+            HStack {
+                caption("Spoken language", "Auto-detect supports mixed Mandarin and English.")
+                Spacer()
+                Picker("Spoken language", selection: $language) {
                     ForEach(Language.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
                 }.labelsHidden().fixedSize()
-            }
+            }.frame(height: 65)
             Divider()
             HStack {
-                Text("將中文轉成繁體")
+                Text("Convert Chinese to Traditional")
                 Spacer()
-                Toggle("將中文轉成繁體", isOn: $traditional).labelsHidden()
-            }
+                Toggle("Convert Chinese to Traditional", isOn: $traditional).labelsHidden()
+            }.frame(height: 52)
             Divider()
             HStack {
-                Text("自動整理口頭禪與重複詞")
+                caption("Clean up speech", "Reduce filler words and repetitions.")
                 Spacer()
-                Toggle("自動整理口頭禪與重複詞", isOn: $clean).labelsHidden()
-            }
-        }.toggleStyle(.switch).modifier(Card())
-        model.modifier(Card())
-        Text("模型閒置 90 秒後釋放。中英混說時會自動偵測語言，若常用短句，可指定中文或英文。")
-            .foregroundStyle(.secondary).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
-        Button("打開鍵盤設定") { openKeyboard() }
-    }
-
-    private func openKeyboard() {
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
+                Toggle("Clean up speech", isOn: $clean).labelsHidden()
+            }.frame(height: 65)
+        }.toggleStyle(.switch).padding(.horizontal, 18).modifier(Surface())
+        SectionTitle("Speech model").padding(.top, 25).padding(.bottom, 9)
+        model.padding(.horizontal, 18).modifier(Surface())
+        Text("Mellow releases the model after 90 seconds of inactivity.")
+            .font(.callout).foregroundStyle(.secondary).padding(.top, 10)
+        if !option {
+            Button("Keyboard settings  ↗") {
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
+            }.buttonStyle(.plain).foregroundStyle(.secondary).padding(.top, 12)
+        }
     }
 }

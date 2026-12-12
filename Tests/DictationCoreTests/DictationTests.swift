@@ -70,4 +70,16 @@ final class DictationTests: XCTestCase {
         for _ in 0..<35 { wave.tick(rms: 0) }
         XCTAssertLessThan(wave.bars.max()!, 3.01)
     }
+
+    func testDictionaryCompatibilityAndCorrection() throws {
+        let term = try XCTUnwrap(Term("辛辛那提示", "辛辛那提市"))
+        let entries = [term, try XCTUnwrap(Term("equals", "a=b"))]
+        let stored = Term.store(entries)
+        XCTAssertEqual(Term.parse(stored), entries)
+        XCTAssertEqual(Transcript.render("在俄亥俄州辛辛那提示以北约15英里", traditional: true,
+                                          dictionary: stored), "在俄亥俄州辛辛那提市以北約15英里")
+        XCTAssertNil(Term("=", "new"))
+        XCTAssertNil(Term("hello", " "))
+        XCTAssertNil(Term("a\nb", "c"))
+    }
 }

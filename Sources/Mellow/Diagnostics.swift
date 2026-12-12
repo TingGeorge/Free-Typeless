@@ -27,7 +27,7 @@ extension Controller {
                 }
                 try png.write(to: root.appending(path: name + ".png"))
             }
-            let dashboardSize = NSSize(width: 780, height: 544)
+            let dashboardSize = NSSize(width: 872, height: 610)
             mic = false
             trusted = false
             installed = false

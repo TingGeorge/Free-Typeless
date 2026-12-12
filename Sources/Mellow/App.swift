@@ -16,6 +16,12 @@ struct Mellow {
 
 @MainActor
 final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
+    @Published var trigger = Shortcut.Trigger(rawValue: UserDefaults.standard.string(forKey: "trigger") ?? "") ?? .option {
+        didSet {
+            settings.set(trigger.rawValue, forKey: "trigger")
+            keys.select(trigger)
+        }
+    }
     @Published var mic = false
     @Published var trusted = false
     @Published var installed = ModelStore.installed
@@ -48,6 +54,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
             return
         }
         configureMenu()
+        keys.select(trigger)
         keys.active = { [weak self] in self?.session.phase != .idle }
         keys.send = { [weak self] in self?.handle($0) }
         bar.state.finish = { [weak self] in self?.handle(.finish) }
@@ -63,24 +70,24 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
         let main = NSMenu()
         let item = main.addItem(withTitle: "Mellow", action: nil, keyEquivalent: "")
         let app = NSMenu()
-        app.addItem(withTitle: "結束 Mellow", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        app.addItem(withTitle: "Quit Mellow", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         main.setSubmenu(app, for: item)
-        let edit = NSMenu(title: "編輯")
-        for (name, action, shortcut) in [("復原","undo:","z"),("剪下","cut:","x"),("拷貝","copy:","c"),
-                                          ("貼上","paste:","v"),("全選","selectAll:","a")] {
+        let edit = NSMenu(title: "Edit")
+        for (name, action, shortcut) in [("Undo","undo:","z"),("Cut","cut:","x"),("Copy","copy:","c"),
+                                          ("Paste","paste:","v"),("Select All","selectAll:","a")] {
             edit.addItem(withTitle: name, action: Selector(action), keyEquivalent: shortcut)
         }
-        main.setSubmenu(edit, for: main.addItem(withTitle: "編輯", action: nil, keyEquivalent: ""))
+        main.setSubmenu(edit, for: main.addItem(withTitle: "Edit", action: nil, keyEquivalent: ""))
         NSApp.mainMenu = main
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         let menu = NSMenu()
-        for (name, action) in [("開啟 Mellow", #selector(openSettings)),
-                                ("複製最近一次聽寫", #selector(copyLatest)),
-                                ("清除最近一次聽寫", #selector(clearLatest))] {
+        for (name, action) in [("Open Mellow", #selector(openSettings)),
+                                ("Copy Last Dictation", #selector(copyLatest)),
+                                ("Clear Last Dictation", #selector(clearLatest))] {
             menu.addItem(withTitle: name, action: action, keyEquivalent: "").target = self
         }
         menu.addItem(.separator())
-        menu.addItem(withTitle: "結束 Mellow", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit Mellow", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.autoenablesItems = false
         status.menu = menu
         updateIcon()
@@ -89,7 +96,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
     private func updateIcon() {
         let name = phase == .idle ? "waveform" : (phase == .processing ? "ellipsis.circle" : "mic.fill")
         status.button?.image = NSImage(systemSymbolName: name, accessibilityDescription: "Mellow")
-        status.button?.toolTip = phase == .idle ? "Mellow" : (phase == .processing ? "辨識中" : "正在聽寫")
+        status.button?.toolTip = phase == .idle ? "Mellow" : (phase == .processing ? "Transcribing" : "Listening")
         for i in 1...2 { status.menu?.item(at: i)?.isEnabled = phase == .idle && !latest.isEmpty }
     }
 
@@ -104,7 +111,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
 
     @objc func openSettings() {
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 544),
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 872, height: 610),
                 styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                 backing: .buffered, defer: false)
             w.title = "Mellow"
@@ -172,7 +179,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
         guard phase == .idle, !latest.isEmpty else { return }
         NSPasteboard.general.clearContents()
         if NSPasteboard.general.setString(latest, forType: .string) {
-            bar.show(.notice("已複製"), duration: 0.85)
+            bar.show(.notice("Copied"), duration: 0.85)
         }
     }
 
@@ -248,7 +255,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
         if let failure = error as? Failure { bar.show(.notice(failure.localizedDescription), duration: 2.5) }
         else {
             errorMessage = error.localizedDescription
-            bar.show(.notice("聽寫失敗，請查看 Mellow 設定"), duration: 3)
+            bar.show(.notice("Dictation failed. Check Mellow settings."), duration: 3)
         }
         refresh()
     }

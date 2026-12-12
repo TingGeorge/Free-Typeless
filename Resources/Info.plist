@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundleIdentifier</key><string>local.mellow.dictation</string>
 <key>CFBundleExecutable</key><string>Mellow</string>
 <key>CFBundleName</key><string>Mellow</string>
@@ -11,5 +12,5 @@
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSMicrophoneUsageDescription</key><string>只在你啟動聽寫時使用麥克風，語音在 Mac 上辨識。</string>
+<key>NSMicrophoneUsageDescription</key><string>Mellow uses the microphone only during dictation. Speech is processed on this Mac.</string>
 </dict></plist>

@@ -5,7 +5,7 @@ import Foundation
 public struct Session {
     public enum Phase: Equatable { case idle, holding, locked, processing }
     public enum Event {
-        case down(Double), up(Double), lock, finish, cancel, resolved(Int)
+        case down(Double), up(Double), toggle, lock, finish, cancel, resolved(Int)
     }
     public enum Action: Equatable { case none, start, lock, transcribe(Int), abort, deliver }
     public private(set) var phase = Phase.idle
@@ -15,6 +15,10 @@ public struct Session {
 
     @discardableResult public mutating func send(_ event: Event) -> Action {
         switch (phase, event) {
+        case (.idle, .toggle):
+            id += 1
+            phase = .locked
+            return .start
         case (.idle, .down(let now)):
             pressedAt = now
             id += 1
@@ -26,7 +30,7 @@ public struct Session {
         case (.holding, .lock):
             phase = .locked
             return .lock
-        case (.locked, .down), (.holding, .up), (.locked, .finish), (.holding, .finish):
+        case (.locked, .toggle), (.locked, .down), (.holding, .up), (.locked, .finish), (.holding, .finish):
             phase = .processing
             return .transcribe(id)
         case (.processing, .resolved(let token)) where id == token:
@@ -45,8 +49,8 @@ public enum Language: String, CaseIterable, Sendable {
     case mixed, chinese, english
     public var title: String {
         switch self {
-        case .mixed: return "中英混說・自動偵測"
-        case .chinese: return "中文"
+        case .mixed: return "Auto-detect"
+        case .chinese: return "Mandarin"
         case .english: return "English"
         }
     }
@@ -58,14 +62,12 @@ public enum Transcript {
         if traditional {
             text = text.applyingTransform(StringTransform("Simplified-Traditional"), reverse: false) ?? text
         }
-        for line in dictionary.split(whereSeparator: \.isNewline) {
-            let pair = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-            guard pair.count == 2, !pair[0].isEmpty, !pair[1].isEmpty else { continue }
-            let from = NSRegularExpression.escapedPattern(for: pair[0])
+        for term in Term.parse(dictionary) {
+            let from = NSRegularExpression.escapedPattern(for: term.heard)
             let pattern = "(?<![A-Za-z0-9_])" + from + "(?![A-Za-z0-9_])"
             guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { continue }
             text = regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text),
-                withTemplate: NSRegularExpression.escapedTemplate(for: pair[1]))
+                withTemplate: NSRegularExpression.escapedTemplate(for: term.written))
         }
         return text
     }
@@ -74,7 +76,7 @@ public enum Transcript {
 public struct Waveform {
     public static let count = 17
     public static let width = 164.0
-    public static let compactWidth = 112.0
+    public static let compactWidth = 140.0
     public static let height = 46.0
     private var history = Array(repeating: 0.0, count: 5)
     public private(set) var bars = Array(repeating: 3.0, count: count)

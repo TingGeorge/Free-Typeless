@@ -16,7 +16,7 @@ final class Sampler {
         guard format.sampleRate > 0, format.channelCount > 0,
               let mono = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1),
               let converter = AVAudioConverter(from: format, to: mono) else {
-            throw Failure.message("找不到可用的麥克風")
+            throw Failure.message("No microphone available")
         }
         self.converter = converter
         self.target = mono
@@ -57,7 +57,7 @@ final class Sampler {
     func take() throws -> [Float] {
         try lock.withLock {
             closed = true
-            if failed { throw Failure.message("音訊格式已改變，請重新錄製") }
+            if failed { throw Failure.message("Audio format changed. Please try again.") }
             return samples
         }
     }
@@ -86,7 +86,7 @@ final class Microphone: @unchecked Sendable {
                 try engine.start()
                 self.notification = NotificationCenter.default.addObserver(
                     forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
-                ) { _ in failure(Failure.message("麥克風已切換，請再試一次")) }
+                ) { _ in failure(Failure.message("Microphone changed. Please try again.")) }
                 DispatchQueue.main.async { ready(sampler) }
             } catch {
                 self.stop()
