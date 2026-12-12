@@ -113,23 +113,23 @@ struct Dashboard: View {
         TextEditor(text: $sample).font(.system(size: 16)).scrollContentBackground(.hidden)
             .overlay(alignment: .topLeading) {
                 if sample.isEmpty {
-                    Text("點這裡試試「明天的 design review 改到下午三點。」")
-                        .padding(.leading, 5).foregroundStyle(.tertiary).allowsHitTesting(false)
+                    Text("點這裡試試「明天的 design review 改到下午三點。」").font(.system(size: 15))
+                        .padding(.leading, 5).foregroundStyle(.secondary).allowsHitTesting(false)
                 }
             }.frame(height: 83).modifier(Card())
             .accessibilityLabel("聽寫測試區")
         HStack {
             Text("最近一次").font(.headline)
             Spacer()
-            Button("清除") { app.clearLatest() }.disabled(app.latest.isEmpty)
-            Button("複製") { app.copyLatest() }.disabled(app.latest.isEmpty)
+            Button("清除") { app.clearLatest() }.disabled(app.latest.isEmpty || app.phase != .idle)
+            Button("複製") { app.copyLatest() }.disabled(app.latest.isEmpty || app.phase != .idle)
         }
         Text(app.latest.isEmpty ? "只暫存最近一段文字，結束 Mellow 就會清除。" : app.latest)
             .foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)
     }
 
     @ViewBuilder private var setup: some View {
-        Text("開始前，先讓 Mellow 聽得到你的聲音。").foregroundStyle(.secondary)
+        Text("開啟兩項權限並下載模型，就能開始離線聽寫。").foregroundStyle(.secondary)
         VStack(spacing: 16) {
             row("mic", "麥克風", "只在聽寫時收音，不儲存錄音。", app.mic) { app.permission(audio: true) }
             Divider()
@@ -139,7 +139,11 @@ struct Dashboard: View {
         }.modifier(Card())
         Text("到「系統設定 → 鍵盤」，把「按下 🌐 鍵」設為「不執行任何動作」，以免同時切換輸入法。")
             .foregroundStyle(.secondary).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
-        Button("重新檢查權限") { app.refresh() }
+        HStack {
+            Button("打開鍵盤設定") { openKeyboard() }
+            Spacer()
+            Button("重新檢查權限") { app.refresh() }
+        }
     }
 
     private func row(_ icon: String, _ title: String, _ detail: String, _ done: Bool,
@@ -168,7 +172,13 @@ struct Dashboard: View {
                 Button(app.progress != nil ? "取消" : (app.installed ? "驗證檔案" : "下載模型")) { app.fetch() }
                     .disabled(app.phase != .idle)
             }
-            if let progress = app.progress { ProgressView(value: progress) }
+            if let progress = app.progress {
+                HStack {
+                    ProgressView(value: progress)
+                    Text(progress, format: .percent.precision(.fractionLength(0)))
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+            }
         }
     }
 
@@ -178,7 +188,7 @@ struct Dashboard: View {
         TextEditor(text: $dictionary).font(.body.monospaced()).scrollContentBackground(.hidden)
             .overlay(alignment: .topLeading) {
                 if dictionary.isEmpty {
-                    Text("get hub = GitHub\n麥克書 = MacBook").foregroundStyle(.tertiary)
+                    Text("get hub = GitHub\n麥克書 = MacBook").foregroundStyle(.secondary)
                         .padding(.leading, 5).allowsHitTesting(false)
                 }
             }.frame(height: 240).modifier(Card()).accessibilityLabel("自訂詞彙")
@@ -187,19 +197,33 @@ struct Dashboard: View {
 
     @ViewBuilder private var preferences: some View {
         VStack(spacing: 14) {
-            Picker("說話語言", selection: $language) {
-                ForEach(Language.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+            HStack {
+                Text("說話語言")
+                Spacer()
+                Picker("說話語言", selection: $language) {
+                    ForEach(Language.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                }.labelsHidden().fixedSize()
             }
             Divider()
-            Toggle("將中文轉成繁體", isOn: $traditional)
+            HStack {
+                Text("將中文轉成繁體")
+                Spacer()
+                Toggle("將中文轉成繁體", isOn: $traditional).labelsHidden()
+            }
             Divider()
-            Toggle("自動整理口頭禪與重複詞", isOn: $clean)
+            HStack {
+                Text("自動整理口頭禪與重複詞")
+                Spacer()
+                Toggle("自動整理口頭禪與重複詞", isOn: $clean).labelsHidden()
+            }
         }.toggleStyle(.switch).modifier(Card())
         model.modifier(Card())
         Text("模型閒置 90 秒後釋放。中英混說時會自動偵測語言，若常用短句，可指定中文或英文。")
             .foregroundStyle(.secondary).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
-        Button("打開鍵盤設定") {
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
-        }
+        Button("打開鍵盤設定") { openKeyboard() }
+    }
+
+    private func openKeyboard() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
     }
 }

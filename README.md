@@ -1,6 +1,6 @@
 # Mellow
 
-給 Apple Silicon Mac 的本機聽寫工具。SwiftUI、AppKit、AVFoundation、Core ML。以 Typeless 公開的桌面聽寫流程為參考，採用獨立圖示和繁體中文介面。專案目前是待 Mac 驗收的原始碼版本。優先支援中英混說、快速輸入、免按住聽寫，未包含 Typeless 的雲端改寫、翻譯、語音問答或帳號同步。
+給 Apple Silicon Mac 的本機聽寫工具。SwiftUI、AppKit、AVFoundation、Core ML。以 Typeless 公開的桌面聽寫流程為參考，採用獨立圖示和繁體中文介面。目標系統為 macOS 26 和 27，維持相同原始碼和公開 API。優先支援中英混說、快速輸入、免按住聽寫，未包含 Typeless 的雲端改寫、翻譯、語音問答或帳號同步。
 
 ## 在 MacBook 上使用
 
@@ -25,12 +25,20 @@
 - 預設使用 [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) 0.45B 的 [FluidInference Core ML 轉換版](https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml)，採 q8 encoder v3 和 FP16 decoder v4。選用更新的匯出版本以避開舊版在部分 M2 Pro Neural Engine 上的數值問題。模型權重另行下載，授權為 Apache-2.0。
 - [FluidAudio](https://github.com/FluidInference/FluidAudio/tree/0e7a107c0926cc8d875bf0e46d91439af4415ac0) 的 Cohere 支援仍屬 Beta。固定套件版本並停用 TTS、說話者分離及 NeMo 預設功能。推論在本機進行，預設不做時間戳記。冷啟動時需要載入模型，開始錄音後稍候預載，閒置 90 秒釋放 App 持有的模型參照。系統快取與實際佔用由 Core ML 管理。
 - 預設語言為自動偵測。clean 模式會嘗試移除口頭禪及重複詞，未加入第二個語言模型。中文透過 Foundation 的 Simplified-Traditional 轉換，這不保證每個地區用詞都精準。遇到短句誤判可手動選中文或英文。專有名詞可在詞典加入 `get hub = GitHub` 這類規則。詞典在轉錄完成後才替換，不會改變聲學辨識。
-- 使用者沒有要求保留錄音或完整歷史，因此錄音只在記憶體處理，最近一次辨識文字在結束時清除。自行輸入的試用區文字會留在該視窗直到修改或結束。設定和詞典在本機偏好設定中保存。模型位於 `~/Library/Application Support/Mellow/Nano/`。App 無分析追蹤或遠端聽寫服務。
+- 錄音只在記憶體處理，最近一次辨識文字在結束時清除。自行輸入的試用區文字會留在該視窗直到修改或結束。設定和詞典在本機偏好設定中保存。模型位於 `~/Library/Application Support/Mellow/Nano/`。App 無分析追蹤或遠端聽寫服務。
 - 優先用輔助使用 API 插入文字。部分編輯器需要暫時使用系統剪貼簿並送出 ⌘V。若剪貼簿未再變動，約 0.55 秒後還原，期間剪貼簿管理工具仍可能讀取文字。偵測到敏感剪貼簿類型或過大內容時略過貼上。系統密碼欄、部分瀏覽器或自訂編輯器可能無法直接輸入。若原焦點或可讀取的選取範圍改變，改提供複製。送出貼上指令後無法保證目標已接收，請由選單列取回最近一段。
 
 ## 測試及錄製
 
-在原始碼目錄執行 `bash Verify.command`。會先重新建置並驗證 Release 版 App。腳本執行 Swift 測試、用 macOS 的 say 產生英文音檔、透過 NSHostingView 擷取設定與各狀態的靜態圖、驗證或下載模型，然後跑兩次 Core ML 轉錄，檢查是否包含 meeting。報告放在 `Checks/`。請確保 Mac 有可用的英文系統語音。首次和第二次呼叫的秒數不包括麥克風或插入文字耗時。沒有麥克風或輔助使用權限也可執行此檢查。
+在原始碼目錄執行 `bash Verify.command`。會先重新建置並驗證 Release 版 App。腳本執行 Swift 測試、下載並校驗約 0.8 MB 的[公開華語錄音](https://huggingface.co/csukuangfj/sherpa-onnx-cohere-transcribe-2.0-nano-int8/blob/e8087fbfca7657daa7b26e19b91f4c4ce4f366ac/test_wavs/cmn_hans_cn-1759__row_000709.wav)，用 macOS 的 say 產生英文音檔、透過 NSHostingView 擷取設定與各狀態的靜態圖、驗證或下載模型，檢查 Core ML 英語冷啟動及重複推論、華語轉繁體、兩種語言的拼接音訊和原生文字欄位插入。報告放在 `Checks/`。請確保 Mac 有可用的英文系統語音。首次和第二次呼叫的秒數不包括麥克風或插入文字耗時。沒有麥克風或輔助使用權限也可執行此檢查。
+
+### GitHub Actions
+
+小幅編輯不用啟動 macOS 主機。平常以 `swift test` 檢查共用邏輯，整合階段在 Actions 選 **Mellow on Apple Silicon → Run workflow**，或在 main 的推送末筆提交訊息中加上 `[verify-mac]`。同一份程式碼會分別在 `macos-26` 和 `xcode-27` 編譯，檢查實際 macOS 主版本、Apple Silicon 架構、簽章與封裝。單一系統失敗不會取消另一個系統的測試。
+
+- `Native-checks-26` 及 `Native-checks-27` 各自包含原生畫面、音量波形取樣和辨識報告。動畫取樣使用系統合成音訊，未測量螢幕真實幀率。
+- 通過全部步驟後，`Mellow-arm64-26` 和 `Mellow-arm64-27` 各自提供對應工具鏈編譯的 Mellow.zip 與 SHA256.txt。下載後先解壓外層，執行 `shasum -a 256 -c SHA256.txt` 可檢查內層壓縮檔。程式採臨時簽章，未經 Apple 公證。若下載版受 Gatekeeper 限制，可依前述步驟在自己的 Mac 編譯。
+- 測試不需要私密金鑰，且不會錄製或上傳使用者的麥克風聲音。GitHub 的託管環境無法代替實體 Fn、系統權限和跨應用程式的實測。
 
 ### 在已安裝 VMPal 的 Mac 主機驗證 26 和 27
 

@@ -5,11 +5,13 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: mac-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   verify:
+    # Documentation and routine edits use no macOS runner time.
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[verify-mac]')
+    concurrency:
+      group: mac-${{ github.ref }}-${{ matrix.os }}
+      cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
@@ -40,7 +42,7 @@ jobs:
           du -sh dist/Mellow.app
           xcrun vtool -show-build dist/Mellow.app/Contents/MacOS/Mellow
       - name: Run tests, capture SwiftUI and transcribe with Core ML
-        run: MELLOW_BUILT=1 bash Verify.command --vm
+        run: MELLOW_BUILT=1 MELLOW_CAPTURE=1 bash Verify.command --vm
       - name: Collect visual checks and reports
         if: always()
         uses: actions/upload-artifact@v6

@@ -14,6 +14,9 @@ extension Controller {
                 let host = NSHostingView(rootView: view.environment(\.colorScheme, dark ? .dark : .light))
                 host.frame = NSRect(origin: .zero, size: size)
                 host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                try capture(host, name)
+            }
+            func capture(_ host: NSView, _ name: String) throws {
                 host.layoutSubtreeIfNeeded()
                 guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
                     throw Failure.message("無法擷取畫面")
@@ -56,9 +59,35 @@ extension Controller {
                     if buffer.frameLength == 0 { break }
                     input.append(buffer)
                 }
-                return try input.take()
+                let samples = try input.take()
+                let peak = samples.reduce(Float.zero) { max($0, abs($1)) }
+                print(name, samples.count, "samples, peak", peak)
+                guard peak > 0.001 else { throw Failure.message("測試音檔沒有聲音") }
+                return samples
             }
             let data = try readAudio("sample.aiff")
+            // Sample the same mounted panel through multiple states, driving the
+            // production meter with actual samples instead of a decorative sine.
+            if ProcessInfo.processInfo.environment["MELLOW_CAPTURE"] == "1" {
+                let bar = BarController()
+                let directory = root.appending(path: "animation")
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                bar.show(.listening)
+                guard let view = bar.content else { throw Failure.message("找不到聽寫介面") }
+                for index in 0..<90 {
+                    if index == 30 { bar.show(.locked) }
+                    if index == 60 { bar.show(.processing) }
+                    if index == 82 { bar.hide() }
+                    let start = index * 16000 / 30
+                    let end = min(data.count, (index + 1) * 16000 / 30)
+                    if index < 60 && start < end {
+                        let energy = data[start..<end].reduce(Float.zero) { $0 + $1 * $1 }
+                        bar.state.meter.wave.tick(rms: sqrt(energy / Float(end - start)))
+                    }
+                    try await Task.sleep(for: .milliseconds(30))
+                    try capture(view, String(format: "animation/frame-%03d", index))
+                }
+            }
             let recognizer = Recognizer()
             for pass in ["cold","warm"] {
                 let start = ProcessInfo.processInfo.systemUptime
@@ -70,25 +99,34 @@ extension Controller {
                 }
             }
             // Exercise the same audio path with Chinese and a bilingual sequence.
-            let zh = try readAudio("mandarin.aiff")
+            let recording = try readAudio("mandarin.wav")
+            guard recording.count >= 211200 else { throw Failure.message("測試錄音不完整") }
+            // 7.4–13.2 seconds, bounded by pauses in the Mandarin recording.
+            let zh = Array(recording[118400..<211200])
             let chinese = try await recognizer.recognize(zh, language: .mixed, clean: true)
             let traditional = Transcript.render(chinese, traditional: true)
             print("中文", traditional)
-            guard traditional.contains("明天"), traditional.contains("下午") else {
-                throw Failure.message("中文辨識未包含預期時間，請檢查測試音檔與輸出")
+            guard traditional.contains("俄亥俄"), traditional.contains("以北") else {
+                throw Failure.message("中文辨識未包含預期地名，請檢查測試音檔與輸出")
             }
             let mixed = zh + Array(repeating: Float.zero, count: 4000) + data
             let raw = try await recognizer.recognize(mixed, language: .mixed, clean: true)
             let converted = Transcript.render(raw, traditional: true)
             print("雙語", converted)
-            guard converted.contains("明天"), converted.lowercased().contains("meeting") else {
+            guard converted.contains("俄亥俄"), converted.lowercased().contains("meeting") else {
                 throw Failure.message("雙語測試漏詞")
             }
             let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 580, height: 120))
             editor.string = "A[slot]B"
             editor.setSelectedRange(NSRange(location: 1, length: 6))
-            editor.insertText(converted, replacementRange: editor.selectedRange())
-            guard editor.string == "A" + converted + "B" else {
+            guard let initial = LocalSelection(editor) else { throw Failure.message("無法取得選取範圍") }
+            editor.setSelectedRange(NSRange(location: 0, length: 0))
+            guard !initial.insert(converted, focused: editor), editor.string == "A[slot]B" else {
+                throw Failure.message("游標移動後不應輸入文字")
+            }
+            editor.setSelectedRange(NSRange(location: 1, length: 6))
+            guard !initial.insert(converted, focused: nil),
+                  initial.insert(converted, focused: editor), editor.string == "A" + converted + "B" else {
                 throw Failure.message("原生文字編輯器插入位置不符")
             }
             print("原生文字欄位替換通過")

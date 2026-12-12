@@ -8,8 +8,7 @@ final class HotKey {
     var active: () -> Bool = { false }
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
-    private var pressed = false
-    private var swallowed: Set<Int64> = []
+    private var shortcut = Shortcut()
     var listening: Bool { tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false }
 
     func install() {
@@ -37,46 +36,77 @@ final class HotKey {
     }
 
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        let input: Shortcut.Input
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            pressed = false
-            swallowed.removeAll()
-            enqueue(.cancel)
+            input = .disconnected
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
-            return false
-        }
-        let code = event.getIntegerValueField(.keyboardEventKeycode)
-        if type == .flagsChanged && code == 63 {
-            let down = event.flags.contains(.maskSecondaryFn)
-            guard down != pressed else { return false }
-            if down && !event.flags.intersection([.maskCommand, .maskAlternate, .maskControl, .maskShift]).isEmpty {
-                return false
+        } else {
+            let code = event.getIntegerValueField(.keyboardEventKeycode)
+            switch type {
+            case .flagsChanged where code == 63:
+                let modified = !event.flags.intersection([.maskCommand, .maskAlternate, .maskControl, .maskShift]).isEmpty
+                input = .fn(down: event.flags.contains(.maskSecondaryFn), modified: modified,
+                            timestamp: Double(event.timestamp) / 1e9)
+            case .keyDown: input = .press(code)
+            case .keyUp: input = .release(code)
+            default: return false
             }
-            pressed = down
-            let time = Double(event.timestamp) / 1e9
-            enqueue(down ? .down(time) : .up(time))
-            return true
         }
-        if type == .keyUp { return swallowed.remove(code) != nil }
-        guard type == .keyDown else { return false }
-        if swallowed.contains(code) { return true }
-        if code == 53 && (active() || pressed) {
-            swallowed.insert(code)
-            enqueue(.cancel)
-            return true
-        }
-        if pressed {
-            if code == 49 {
-                swallowed.insert(code)
-                enqueue(.lock)
-                return true
-            }
-            enqueue(.cancel) // Keep Fn + arrow / delete / function combinations available.
-        }
-        return false
+        let result = shortcut.handle(input, active: active())
+        if let event = result.event { enqueue(event) }
+        return result.consume
     }
 }
 
-struct Destination {
+/// The app's trial editor has a local responder. Avoid a synchronous AX call back
+/// into this process, and reject delayed results if the user has edited or moved.
+@MainActor
+final class LocalSelection {
+    private weak var editor: NSTextView?
+    private let selection: NSRange
+    private let original: String
+
+    init?(_ view: NSTextView) {
+        guard view.isEditable, !view.isFieldEditor else { return nil }
+        editor = view
+        selection = view.selectedRange()
+        original = view.string
+    }
+
+    func insert(_ text: String, focused: NSTextView?) -> Bool {
+        guard let editor, editor === focused, editor.isEditable,
+              editor.selectedRange() == selection, editor.string == original else { return false }
+        editor.insertText(text, replacementRange: selection)
+        return editor.string == (original as NSString).replacingCharacters(in: selection, with: text)
+    }
+}
+
+@MainActor
+enum Destination {
+    case local(LocalSelection)
+    case remote(RemoteDestination)
+
+    static func current() -> Destination? {
+        if NSApp.isActive {
+            guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView,
+                  let selection = LocalSelection(editor) else { return nil }
+            return .local(selection)
+        }
+        return RemoteDestination.current().map { .remote($0) }
+    }
+
+    func insert(_ text: String) -> Bool {
+        switch self {
+        case .local(let selection):
+            return NSApp.isActive && selection.insert(text, focused: NSApp.keyWindow?.firstResponder as? NSTextView)
+        case .remote(let target):
+            return !NSApp.isActive && target.insert(text)
+        }
+    }
+}
+
+@MainActor
+struct RemoteDestination {
     let pid: pid_t
     let element: AXUIElement
     let selection: AXValue?
@@ -87,7 +117,7 @@ struct Destination {
         return value
     }
 
-    static func current() -> Destination? {
+    static func current() -> RemoteDestination? {
         guard let app = NSWorkspace.shared.frontmostApplication,
               let value = attribute(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedUIElementAttribute),
               CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
@@ -97,7 +127,7 @@ struct Destination {
         if let raw = attribute(element, kAXSelectedTextRangeAttribute), CFGetTypeID(raw) == AXValueGetTypeID() {
             range = (raw as! AXValue)
         }
-        return Destination(pid: app.processIdentifier, element: element, selection: range)
+        return RemoteDestination(pid: app.processIdentifier, element: element, selection: range)
     }
 
     func insert(_ text: String) -> Bool {

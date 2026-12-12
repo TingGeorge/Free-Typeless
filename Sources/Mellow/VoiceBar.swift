@@ -80,6 +80,18 @@ struct BarButtonStyle: ButtonStyle {
     }
 }
 
+private struct BusyRing: View {
+    @State private var active = false
+    var body: some View {
+        Circle().trim(from: 0.08, to: 0.78)
+            .stroke(.white.opacity(0.86), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+            .frame(width: 12, height: 12)
+            .rotationEffect(.degrees(active ? 360 : 0))
+            .onAppear { withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) { active = true } }
+            .accessibilityHidden(true)
+    }
+}
+
 struct VoiceBar: View {
     @ObservedObject var state: BarState
     @Environment(\.accessibilityReduceMotion) var reduced
@@ -108,7 +120,7 @@ struct VoiceBar: View {
                 switch state.mode {
                 case .processing:
                     HStack(spacing: 8) {
-                        if !reduced { ProgressView().controlSize(.small).colorScheme(.dark) }
+                        if !reduced { BusyRing() }
                         Text("辨識中")
                     }.fixedSize()
                 case .notice(let message): Text(message).lineLimit(1).minimumScaleFactor(0.85)
@@ -149,6 +161,7 @@ final class BarController {
     let state = BarState()
     private let panel = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 402, height: 84),
         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    var content: NSView? { panel.contentView }
     private var pending: Task<Void, Never>?
 
     init() {

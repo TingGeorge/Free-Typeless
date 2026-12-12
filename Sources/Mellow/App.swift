@@ -154,13 +154,14 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
         download = Task {
             defer { download = nil; progress = nil; refresh() }
             do {
-                try await ModelStore.install { [weak self] value in
+                try await ModelStore.install { value in
                     Task { @MainActor in
-                        guard let old = self?.progress, value >= old + 0.002 else { return }
-                        self?.progress = value
+                        guard let old = self.progress, value >= old + 0.002 else { return }
+                        self.progress = value
                     }
                 }
                 installed = ModelStore.installed
+                if installed { Task { await recognizer.prepare() } }
             } catch {
                 if !Task.isCancelled { errorMessage = error.localizedDescription }
             }
