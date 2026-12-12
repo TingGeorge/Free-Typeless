@@ -32,11 +32,24 @@ extension Controller {
             trusted = false
             installed = false
             try snapshot(Dashboard(app: self), "setup", dashboardSize)
+            let offline = NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet,
+                                  userInfo: [NSLocalizedDescriptionKey: "無法連接到網際網路"])
+            errorMessage = AppMessage.installFailure(offline)
+            guard errorMessage?.contains("offline") == true else {
+                throw Failure.message("The system error was not translated to the English app message.")
+            }
+            try snapshot(Dashboard(app: self), "setup-offline", dashboardSize)
+            errorMessage = nil
             mic = true
             trusted = true
             installed = true
             try snapshot(Dashboard(app: self), "home", dashboardSize)
             try snapshot(Dashboard(app: self), "home-dark", dashboardSize, dark: true)
+            phase = .locked
+            try snapshot(Dashboard(app: self), "hands-free", dashboardSize, dark: true)
+            phase = .processing
+            try snapshot(Dashboard(app: self), "transcribing", dashboardSize, dark: true)
+            phase = .idle
             page = .words
             try snapshot(Dashboard(app: self), "words", dashboardSize)
             page = .preferences
@@ -48,6 +61,9 @@ extension Controller {
                 for _ in 0..<8 { state.meter.wave.tick(rms: 0.09) }
                 try snapshot(VoiceBar(state: state), "bar-\(i)", NSSize(width: 402, height: 84))
             }
+            let starting = BarState()
+            starting.visible = true
+            try snapshot(VoiceBar(state: starting), "starting", NSSize(width: 402, height: 84))
             print("已輸出 SwiftUI 畫面。正在驗證模型檔案…")
             try await ModelStore.install { _ in }
             func readAudio(_ name: String) throws -> [Float] {
@@ -66,28 +82,6 @@ extension Controller {
                 return samples
             }
             let data = try readAudio("sample.aiff")
-            // Sample the same mounted panel through multiple states, driving the
-            // production meter with actual samples instead of a decorative sine.
-            if ProcessInfo.processInfo.environment["MELLOW_CAPTURE"] == "1" {
-                let bar = BarController()
-                let directory = root.appending(path: "animation")
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                bar.show(.listening)
-                guard let view = bar.content else { throw Failure.message("找不到聽寫介面") }
-                for index in 0..<90 {
-                    if index == 30 { bar.show(.locked) }
-                    if index == 60 { bar.show(.processing) }
-                    if index == 82 { bar.hide() }
-                    let start = index * 16000 / 30
-                    let end = min(data.count, (index + 1) * 16000 / 30)
-                    if index < 60 && start < end {
-                        let energy = data[start..<end].reduce(Float.zero) { $0 + $1 * $1 }
-                        bar.state.meter.wave.tick(rms: sqrt(energy / Float(end - start)))
-                    }
-                    try await Task.sleep(for: .milliseconds(30))
-                    try capture(view, String(format: "animation/frame-%03d", index))
-                }
-            }
             let recognizer = Recognizer()
             for pass in ["cold","warm"] {
                 let start = ProcessInfo.processInfo.systemUptime
@@ -98,6 +92,83 @@ extension Controller {
                     throw Failure.message("預期辨識出 meeting，請檢查測試音訊與輸出。")
                 }
             }
+            // Feed the shipping event decoder in memory. Nothing is posted to the system.
+            // The generated English sample stands in for microphone input on a hosted Mac.
+            let hotkey = HotKey()
+            var session = Session()
+            func doubleOption(_ key: Int64, at time: UInt64) throws -> Session.Action {
+                var actions = [Session.Action]()
+                for (index, offset) in [0, 70, 165, 235].enumerated() {
+                    guard let e = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key),
+                                          keyDown: index.isMultiple(of: 2)) else {
+                        throw Failure.message("Could not create key event.")
+                    }
+                    e.type = .flagsChanged
+                    e.setIntegerValueField(.keyboardEventKeycode, value: key)
+                    e.flags = index.isMultiple(of: 2) ? .maskAlternate : []
+                    e.timestamp = (time + UInt64(offset)) * 1_000_000
+                    let response = hotkey.route(e.type, e)
+                    guard !response.consume else { throw Failure.message("Option key was swallowed.") }
+                    if let event = response.event { actions.append(session.send(event)) }
+                }
+                guard actions.count == 1 else { throw Failure.message("Expected one action per double-tap.") }
+                return actions[0]
+            }
+            guard try doubleOption(58, at: 1000) == .start, session.phase == .locked else {
+                throw Failure.message("Double-tapping left Option did not start hands-free dictation.")
+            }
+            let captureMotion = ProcessInfo.processInfo.environment["MELLOW_CAPTURE"] == "1"
+            let bar = BarController()
+            var frame = 0
+            func nextFrame() async throws {
+                try await Task.sleep(for: .milliseconds(30))
+                guard let view = bar.content else { throw Failure.message("Could not find dictation panel.") }
+                try capture(view, String(format: "animation/frame-%03d", frame))
+                frame += 1
+            }
+            if captureMotion {
+                try FileManager.default.createDirectory(at: root.appending(path: "animation"), withIntermediateDirectories: true)
+                print("System Reduce Motion:", NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+                bar.show(.starting)
+                for _ in 0..<9 { try await nextFrame() }
+                bar.show(.locked)
+                for index in 0..<(data.count * 30 / 16000) {
+                    let start = index * 16000 / 30
+                    let end = (index + 1) * 16000 / 30
+                    let energy = data[start..<end].reduce(Float.zero) { $0 + $1 * $1 }
+                    bar.state.meter.wave.tick(rms: sqrt(energy / Float(end - start)))
+                    try await nextFrame()
+                }
+            }
+            guard try doubleOption(61, at: 5000) == .transcribe(1), session.phase == .processing else {
+                throw Failure.message("Double-tapping right Option did not finish dictation.")
+            }
+            if captureMotion {
+                print("First processing frame:", frame)
+                bar.show(.processing)
+                let field = NSTextView(frame: NSRect(x: 0, y: 0, width: 580, height: 120))
+                guard let target = LocalSelection(field) else { throw Failure.message("Missing insertion target.") }
+                let job = Task { @MainActor in
+                    let text = try await recognizer.recognize(data, language: .mixed, clean: true)
+                    guard session.send(.resolved(1)) == .deliver, target.insert(text, focused: field),
+                          field.string.lowercased().contains("meeting") else {
+                        throw Failure.message("The Option flow could not insert the transcript.")
+                    }
+                    self.latest = text
+                    bar.hide()
+                }
+                for _ in 0..<240 {
+                    try await nextFrame()
+                    if !bar.state.visible { break }
+                }
+                try await job.value
+                print("End of transcription:", frame)
+                for _ in 0..<8 { try await nextFrame() }
+                page = .home
+                try snapshot(Dashboard(app: self), "result", dashboardSize, dark: true)
+                latest = ""
+            }
+            print("In-memory Option events passed.")
             // Exercise the same audio path with Chinese and a bilingual sequence.
             let recording = try readAudio("mandarin.wav")
             guard recording.count >= 211200 else { throw Failure.message("測試錄音不完整") }

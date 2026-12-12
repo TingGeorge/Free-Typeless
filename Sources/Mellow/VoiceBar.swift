@@ -120,7 +120,10 @@ struct VoiceBar: View {
                 switch state.mode {
                 case .processing:
                     HStack(spacing: 8) {
-                        if !reduced { BusyRing() }
+                        if !reduced {
+                            if state.visible { BusyRing() }
+                            else { Color.clear.frame(width: 12, height: 12) }
+                        }
                         Text("Transcribing")
                     }.fixedSize()
                 case .notice(let message): Text(message).lineLimit(1).minimumScaleFactor(0.85)

@@ -63,7 +63,7 @@ struct Dashboard: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Palette.paper(dark))
         }
-        .frame(width: 872, height: 610).ignoresSafeArea()
+        .frame(width: 872, height: 610).background(Palette.paper(dark)).ignoresSafeArea()
     }
 
     private var sidebar: some View {

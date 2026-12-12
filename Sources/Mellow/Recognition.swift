@@ -5,8 +5,29 @@ import DictationCore
 
 enum Failure: LocalizedError {
     case message(String)
-    var errorDescription: String? {
+    var errorDescription: String? { messageText }
+    var messageText: String {
         switch self { case .message(let text): return text }
+    }
+}
+
+/// System and library errors can be in the user's macOS language. Keep them
+/// in diagnostics only, never in text displayed in the app.
+enum AppMessage {
+    static func installFailure(_ error: Error) -> String {
+        if let failure = error as? Failure { return failure.messageText }
+        let system = error as NSError
+        if system.domain == NSURLErrorDomain {
+            switch URLError.Code(rawValue: system.code) {
+            case .notConnectedToInternet: return "You’re offline. Connect to download the speech model."
+            case .timedOut: return "The download timed out. Try again."
+            default: return "Couldn’t download the speech model. Check your connection and try again."
+            }
+        }
+        if system.domain == NSCocoaErrorDomain, system.code == CocoaError.fileWriteOutOfSpace.rawValue {
+            return "Not enough disk space. Free up space and try again."
+        }
+        return "Couldn’t install the speech model. Check available storage and try again."
     }
 }
 

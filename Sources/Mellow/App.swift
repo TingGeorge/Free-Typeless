@@ -170,7 +170,10 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
                 installed = ModelStore.installed
                 if installed { Task { await recognizer.prepare() } }
             } catch {
-                if !Task.isCancelled { errorMessage = error.localizedDescription }
+                if !Task.isCancelled {
+                    installed = ModelStore.installed
+                    errorMessage = AppMessage.installFailure(error)
+                }
             }
         }
     }
@@ -198,6 +201,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
                 openSettings()
                 return
             }
+            errorMessage = nil
             bar.show(.starting)
             recorder.start { [weak self] input in
                 guard let self, self.session.id == id, self.phase == .holding || self.phase == .locked else { return }
@@ -252,9 +256,9 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
     private func fail(_ id: Int, _ error: Error) {
         guard session.id == id, session.phase != .idle else { return }
         handle(.cancel)
-        if let failure = error as? Failure { bar.show(.notice(failure.localizedDescription), duration: 2.5) }
+        if let failure = error as? Failure { bar.show(.notice(failure.messageText), duration: 2.5) }
         else {
-            errorMessage = error.localizedDescription
+            errorMessage = "Check microphone access and verify the speech model in Settings."
             bar.show(.notice("Dictation failed. Check Mellow settings."), duration: 3)
         }
         refresh()

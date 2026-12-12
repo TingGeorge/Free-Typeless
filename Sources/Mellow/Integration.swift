@@ -39,6 +39,14 @@ final class HotKey {
     }
 
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        let result = route(type, event)
+        if let event = result.event { enqueue(event) }
+        return result.consume
+    }
+
+    // Accept in-memory events for native checks without sending keystrokes
+    // to the host, requesting system permissions or installing a tap.
+    func route(_ type: CGEventType, _ event: CGEvent) -> Shortcut.Response {
         let input: Shortcut.Input
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             input = .disconnected
@@ -60,9 +68,7 @@ final class HotKey {
             default: input = .interrupt
             }
         }
-        let result = shortcut.handle(input, active: active())
-        if let event = result.event { enqueue(event) }
-        return result.consume
+        return shortcut.handle(input, active: active())
     }
 }
 
