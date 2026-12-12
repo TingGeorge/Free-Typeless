@@ -56,41 +56,35 @@ public enum Language: String, CaseIterable, Sendable {
     }
 }
 
-public enum Transcript {
-    public static func render(_ raw: String, traditional: Bool, dictionary: String = "") -> String {
-        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if traditional {
-            text = text.applyingTransform(StringTransform("Simplified-Traditional"), reverse: false) ?? text
-        }
-        for term in Term.parse(dictionary) {
-            let from = NSRegularExpression.escapedPattern(for: term.heard)
-            let pattern = "(?<![A-Za-z0-9_])" + from + "(?![A-Za-z0-9_])"
-            guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { continue }
-            text = regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text),
-                withTemplate: NSRegularExpression.escapedTemplate(for: term.written))
-        }
-        return text
-    }
-}
-
 public struct Waveform {
     public static let count = 17
     public static let width = 164.0
     public static let compactWidth = 140.0
     public static let height = 46.0
     private var history = Array(repeating: 0.0, count: 5)
+    private static let envelope: [Double] = (0..<17).map { index in
+        let x = Double(abs(index - 8)) / 8
+        let weights = [0.92, 0.61, 0.78, 0.48, 1.0]
+        return (1 - 0.78 * x * x) * weights[index % 5]
+    }
+    private var quietTicks = 0
+    public var resting: Bool { quietTicks > 22 }
     public private(set) var bars = Array(repeating: 3.0, count: count)
     public init() {}
     /// 30 Hz attack/release smoothing of measured RMS. Even at zero input the baseline is visible.
     public mutating func tick(rms: Float, reduced: Bool = false) {
-        let volume = max(0, min(1, (20 * log10(max(0.00001, Double(rms))) + 55) / 34))
-        history.insert(volume, at: 0)
-        history.removeLast()
+        let volume = rms > 0.00177 ? max(0, min(1, (20 * log10(Double(rms)) + 55) / 34)) : 0
+        if volume == 0 && resting { return }
+        quietTicks = volume == 0 ? quietTicks + 1 : 0
+        if resting {
+            bars = Array(repeating: 3, count: Self.count)
+            return
+        }
+        for i in (1...4).reversed() { history[i] = history[i - 1] }
+        history[0] = volume
         for i in bars.indices {
-            let distance = Double(abs(i - Self.count / 2)) / Double(Self.count / 2)
-            let envelope = (1 - 0.78 * distance * distance) * [0.92,0.61,0.78,0.48,1.0][i % 5]
             let delayed = history[abs(i - Self.count / 2) / 2]
-            let target = 3 + 23 * envelope * (reduced ? (volume > 0.08 ? 0.44 : 0) : delayed)
+            let target = 3 + 23 * Self.envelope[i] * (reduced ? (volume > 0.08 ? 0.44 : 0) : delayed)
             bars[i] += (target - bars[i]) * (target > bars[i] ? 0.65 : 0.23)
         }
     }

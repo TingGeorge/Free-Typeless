@@ -7,9 +7,13 @@ enum Page: String, CaseIterable {
         switch self {
         case .home: return "waveform"
         case .words: return "book.closed"
-        case .preferences: return "slider.horizontal.3"
+        case .preferences: return "gearshape"
         }
     }
+}
+
+final class PracticeDraft: ObservableObject {
+    @Published var value = ""
 }
 
 struct Dashboard: View {
@@ -19,15 +23,18 @@ struct Dashboard: View {
     @AppStorage("clean") private var clean = true
     @AppStorage("traditional") private var traditional = true
     @AppStorage("language") private var language = Language.mixed.rawValue
-    @State private var sample = ""
-    @FocusState private var editing: Bool
     private var dark: Bool { scheme == .dark }
     private var option: Bool { app.trigger == .option }
     private var status: String {
-        if app.progress != nil { return "Installing" }
+        if app.progress != nil { return app.installed ? "Verifying" : "Installing" }
         if !app.ready { return "Setup required" }
         if app.phase == .processing { return "Transcribing" }
         return app.phase == .idle ? "Ready" : "Listening"
+    }
+
+    private var tint: Color {
+        if !app.ready { return app.progress == nil ? .orange : Palette.signal }
+        return app.phase == .idle ? Color(red: 0.12, green: 0.72, blue: 0.5) : Palette.signal
     }
 
     var body: some View {
@@ -36,27 +43,29 @@ struct Dashboard: View {
             Rectangle().fill(.primary.opacity(0.07)).frame(width: 1)
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Text(app.page.rawValue).font(.system(size: 27, weight: .bold)).tracking(-0.9)
+                    Text(app.page.rawValue).font(.system(size: 26, weight: .semibold)).tracking(-0.65)
                     Spacer()
                     HStack(spacing: 8) {
-                        Circle().fill(app.ready ? Color(red: 0.12, green: 0.72, blue: 0.5) : Color.orange)
+                        Circle().fill(tint)
                             .frame(width: 7, height: 7)
-                        Text(status).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                        Text(status).font(.system(size: 12, weight: .medium)).foregroundStyle(.primary.opacity(0.78))
                     }
                     .padding(.horizontal, 11).frame(height: 26)
-                    .overlay(Capsule().strokeBorder(.primary.opacity(0.10)))
+                    .background(tint.opacity(0.075), in: Capsule())
+                    .overlay(Capsule().strokeBorder(tint.opacity(0.14)))
                 }
                 .frame(height: 36).padding(.bottom, 22)
                 switch app.page {
                 case .home:
                     DictationBanner(phase: app.phase, setup: !app.ready, option: option)
-                    if app.ready { home } else { setup }
+                    if app.mic && app.trusted && app.installed { home } else { setup }
                 case .words: DictionaryPane()
                 case .preferences: preferences
                 }
                 Spacer(minLength: 0)
                 if let message = app.errorMessage {
-                    Text(message).font(.caption).foregroundStyle(.orange).lineLimit(2).textSelection(.enabled)
+                    Label(message, systemImage: "exclamationmark.circle").font(.callout)
+                        .foregroundStyle(dark ? Color.orange : Color(red: 0.62, green: 0.27, blue: 0.02)).lineLimit(2)
                 }
             }
             .padding(.horizontal, 38).padding(.top, 39).padding(.bottom, 22)
@@ -70,7 +79,7 @@ struct Dashboard: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
                 Mark()
-                Text("Mellow").font(.system(size: 20, weight: .bold)).tracking(-0.7)
+                Text("Mellow").font(.system(size: 19, weight: .semibold)).tracking(-0.55)
             }.padding(.leading, 9).padding(.bottom, 26)
             ForEach(Page.allCases, id: \.self) { page in
                 PageButton(page: page, selected: app.page == page) {
@@ -91,26 +100,7 @@ struct Dashboard: View {
     }
 
     @ViewBuilder private var home: some View {
-        HStack {
-            SectionTitle("Try it here")
-            Spacer()
-            if !sample.isEmpty {
-                Button("Clear") { sample = "" }.buttonStyle(.plain).foregroundStyle(.secondary)
-            }
-        }.frame(height: 22).padding(.top, 26).padding(.bottom, 11)
-        TextEditor(text: $sample)
-            .font(.system(size: 15))
-            .scrollContentBackground(.hidden).focused($editing)
-            .overlay(alignment: .topLeading) {
-                if sample.isEmpty {
-                    Text(editing ? (option ? "Double-tap Option and start speaking…" : "Hold fn and start speaking…") :
-                            "Click here to try dictation…")
-                        .font(.system(size: 15)).foregroundStyle(.secondary).padding(.leading, 5)
-                        .allowsHitTesting(false)
-                }
-            }
-            .frame(height: 77).padding(14).modifier(Surface(focused: editing))
-            .accessibilityLabel("Dictation practice area")
+        PracticeField(draft: app.draft, option: option)
         HStack(spacing: 7) {
             if option { Key("⌥"); Key("⌥"); Text("Start or finish") }
             else { Key("fn"); Text("Tap for hands-free") }
@@ -131,7 +121,7 @@ struct Dashboard: View {
             }
         }.frame(height: 30).padding(.top, 14)
         if app.latest.isEmpty {
-            Text("Only your most recent text is kept, until you quit Mellow.")
+            Text("Your last transcript will appear here. It clears when you quit.")
                 .font(.system(size: 13)).foregroundStyle(.secondary).padding(.top, 3)
         } else {
             ScrollView {
@@ -216,7 +206,7 @@ struct Dashboard: View {
                 Picker("Keyboard shortcut", selection: $app.trigger) {
                     ForEach(Shortcut.Trigger.allCases, id: \.self) { Text($0.title).tag($0) }
                 }.labelsHidden().fixedSize().disabled(app.phase != .idle)
-            }.frame(height: 52)
+            }.frame(height: 48)
             Divider()
             HStack {
                 caption("Spoken language", "Auto-detect supports mixed Mandarin and English.")
@@ -224,28 +214,65 @@ struct Dashboard: View {
                 Picker("Spoken language", selection: $language) {
                     ForEach(Language.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
                 }.labelsHidden().fixedSize()
-            }.frame(height: 65)
+            }.frame(height: 61)
             Divider()
             HStack {
-                Text("Convert Chinese to Traditional")
+                Text("Traditional Chinese output")
                 Spacer()
                 Toggle("Convert Chinese to Traditional", isOn: $traditional).labelsHidden()
-            }.frame(height: 52)
+            }.frame(height: 48)
             Divider()
             HStack {
-                caption("Clean up speech", "Reduce filler words and repetitions.")
+                caption("Clean up speech", "Reduce fillers and space Mandarin and English text.")
                 Spacer()
                 Toggle("Clean up speech", isOn: $clean).labelsHidden()
-            }.frame(height: 65)
+            }.frame(height: 61)
         }.toggleStyle(.switch).padding(.horizontal, 18).modifier(Surface())
         SectionTitle("Speech model").padding(.top, 25).padding(.bottom, 9)
-        model.padding(.horizontal, 18).modifier(Surface())
-        Text("Mellow releases the model after 90 seconds of inactivity.")
-            .font(.callout).foregroundStyle(.secondary).padding(.top, 10)
+        VStack(spacing: 0) {
+            model
+            Divider()
+            HStack {
+                caption("Model memory", app.policy.detail)
+                Spacer()
+                Picker("Model memory", selection: $app.policy) {
+                    ForEach(ModelPolicy.allCases, id: \.self) { Text($0.title).tag($0) }
+                }.labelsHidden().fixedSize()
+            }.frame(height: 62)
+        }.padding(.horizontal, 18).modifier(Surface())
         if !option {
             Button("Keyboard settings  ↗") {
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
             }.buttonStyle(.plain).foregroundStyle(.secondary).padding(.top, 12)
         }
+    }
+}
+
+
+private struct PracticeField: View {
+    @ObservedObject var draft: PracticeDraft
+    let option: Bool
+    @FocusState private var editing: Bool
+    var body: some View {
+        HStack {
+            SectionTitle("Try it here")
+            Spacer()
+            if !draft.value.isEmpty {
+                Button("Clear") { draft.value = "" }.buttonStyle(.plain).foregroundStyle(.secondary)
+            }
+        }.frame(height: 22).padding(.top, 26).padding(.bottom, 11)
+        TextEditor(text: $draft.value)
+            .font(.system(size: 15))
+            .scrollContentBackground(.hidden).focused($editing)
+            .overlay(alignment: .topLeading) {
+                if draft.value.isEmpty {
+                    Text(editing ? (option ? "Double-tap Option and start speaking…" : "Hold fn and start speaking…") :
+                            "Click here, then use your shortcut…")
+                        .font(.system(size: 15)).foregroundStyle(.secondary).padding(.leading, 5)
+                        .allowsHitTesting(false)
+                }
+            }
+            .frame(height: 91).padding(14).modifier(Surface(focused: editing))
+            .accessibilityLabel("Dictation practice area")
     }
 }

@@ -27,6 +27,9 @@ public struct Shortcut {
     private var downTap: (code: Int64, time: Double)?
     private var firstTap: (code: Int64, time: Double)?
     public let trigger: Trigger
+    public var tracking: Bool {
+        pressed || downTap != nil || firstTap != nil || !swallowed.isEmpty
+    }
     public init(_ trigger: Trigger = .option) { self.trigger = trigger }
 
     private mutating func resetTaps() {

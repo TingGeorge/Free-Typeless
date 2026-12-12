@@ -94,70 +94,175 @@ enum ModelStore {
 }
 
 actor Recognizer {
-    private let pipeline = CoherePipeline()
+    // Avoid constructing the mel extractor or models until there is a recording.
+    private lazy var pipeline = CoherePipeline()
     private var loaded: Task<CoherePipeline.LoadedModels, Error>?
     private var eviction: Task<Void, Never>?
     private var generation = 0
+    private var users = 0
+    private var purgeAfterUse = false
+    private var policy = ModelPolicy.adaptive
+    private var previousFinish: TimeInterval?
+    private(set) var loadCount = 0
+    var hasModel: Bool { loaded != nil }
+
+    func configure(_ policy: ModelPolicy) {
+        self.policy = policy
+        if users == 0 && loaded != nil { schedule(recent: false) }
+    }
+
+    func releaseMemory() {
+        generation += 1
+        eviction?.cancel()
+        eviction = nil
+        previousFinish = nil
+        if users == 0 { loaded = nil }
+        else { purgeAfterUse = true }
+    }
 
     private func expire(_ token: Int) {
-        if generation == token { loaded = nil }
+        if generation == token && users == 0 { releaseMemory() }
     }
 
-    // One shared load even if the user releases Fn before Core ML finishes.
-    private func load() -> Task<CoherePipeline.LoadedModels, Error> {
-        if let loaded { return loaded }
-        let job = Task {
-            let dir = ModelStore.directory
-            return try await CoherePipeline.loadModels(
-                encoderDir: dir, decoderDir: dir, vocabDir: dir, model: .transcribe2Nano,
-                wordTimestamps: false)
-        }
-        loaded = job
-        return job
-    }
-
-    private func scheduleExpiry(_ token: Int) {
-        guard token == generation else { return }
+    private func schedule(recent: Bool) {
+        generation += 1
+        let token = generation
         eviction?.cancel()
+        guard loaded != nil else { return }
+        let process = ProcessInfo.processInfo
+        let constrained = process.isLowPowerModeEnabled || process.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+        let seconds = policy.idleSeconds(recent: recent, constrained: constrained)
+        if seconds == 0 || purgeAfterUse {
+            purgeAfterUse = false
+            releaseMemory()
+            return
+        }
         eviction = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(90)) } catch { return }
+            do { try await Task.sleep(for: .seconds(seconds), tolerance: .seconds(1)) }
+            catch { return }
             await self?.expire(token)
         }
     }
 
-    func prepare() async {
+    // Keep one shared load alive for the whole recording, even during long pauses.
+    func begin() async throws {
+        users += 1
         generation += 1
-        let token = generation
+        eviction?.cancel()
+        if loaded == nil {
+            loadCount += 1
+            loaded = Task {
+                let dir = ModelStore.directory
+                return try await CoherePipeline.loadModels(
+                    encoderDir: dir, decoderDir: dir, vocabDir: dir, model: .transcribe2Nano,
+                    wordTimestamps: false)
+            }
+        }
+        do { _ = try await loaded?.value }
+        catch {
+            users -= 1
+            if users == 0 { loaded = nil; purgeAfterUse = false }
+            throw error
+        }
+    }
+
+    func end(success: Bool) {
+        precondition(users > 0)
+        users -= 1
+        guard users == 0 else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let recent = previousFinish.map { now - $0 <= 180 } ?? false
+        if success { previousFinish = now }
+        if !success && previousFinish == nil { purgeAfterUse = true }
+        schedule(recent: recent)
+    }
+
+    func prepare() async {
         do {
-            _ = try await load().value
-            scheduleExpiry(token)
-        } catch { expire(token) }
+            try await begin()
+            end(success: true)
+        } catch { /* Retry on the next explicit dictation. */ }
+    }
+
+    static func silent(_ samples: [Float]) -> Bool {
+        samples.count < 3200 || CoherePipeline.isEffectivelySilent(samples[...])
     }
 
     func recognize(_ samples: [Float], language: DictationCore.Language, clean: Bool) async throws -> String {
-        guard samples.count >= 3200, !CoherePipeline.isEffectivelySilent(samples[...]) else {
-            throw Failure.message("No speech detected. Please try again.")
-        }
-        eviction?.cancel()
-        generation += 1
-        let token = generation
-        defer { scheduleExpiry(token) }
-        let models: CoherePipeline.LoadedModels
-        do { models = try await load().value }
-        catch { expire(token); throw error }
+        guard !Self.silent(samples) else { throw Failure.message("No speech detected. Please try again.") }
+        try await begin()
+        var success = false
+        defer { end(success: success) }
+        let text = try await decode(samples, language: language, clean: clean)
+        guard !text.isEmpty else { throw Failure.message("No speech detected. Please try again.") }
+        success = true
+        return text
+    }
+
+    func decode(_ samples: [Float], language: DictationCore.Language, clean: Bool) async throws -> String {
         try Task.checkCancellation()
+        guard let models = try await loaded?.value else { throw Failure.message("Please verify the speech model.") }
         let lang: CohereAsrConfig.Language? = language == .mixed ? nil : (language == .english ? .english : .chinese)
         let result = try await pipeline.transcribeLong(audio: samples, models: models,
             language: lang, transcriptMode: clean ? .clean : .verbatim,
             chunking: .pauseAligned(maxSeconds: 23, searchSeconds: 4),
             skipSilentWindows: true, maxConcurrency: 1)
         try Task.checkCancellation()
-        guard result.cappedWindows == 0 else {
-            throw Failure.message("Try a shorter recording.")
-        }
-        guard !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw Failure.message("No speech detected. Please try again.")
-        }
-        return result.text
+        guard result.cappedWindows == 0 else { throw Failure.message("Try a shorter recording.") }
+        return result.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
+}
+
+/// One serial consumer per recording. Only the final, complete result reaches
+/// the destination. The stream owns immutable batches, never a microphone.
+final class DictationStream: Sendable {
+    private let sink: AsyncStream<[Float]>.Continuation
+    private let job: Task<String, Error>
+
+    init(recognizer: Recognizer, language: DictationCore.Language, clean: Bool,
+         traditional: Bool, dictionary: String) {
+        let (stream, sink) = AsyncStream<[Float]>.makeStream()
+        self.sink = sink
+        job = Task(priority: .userInitiated) {
+            try Task.checkCancellation()
+            try await recognizer.begin()
+            do {
+                var buffer = SpeechBuffer()
+                var parts = [String]()
+                for await packet in stream {
+                    try Task.checkCancellation()
+                    if let chunk = buffer.push(packet), !Recognizer.silent(chunk) {
+                        let text = try await recognizer.decode(chunk, language: language, clean: clean)
+                        if !text.isEmpty { parts.append(text) }
+                    }
+                }
+                try Task.checkCancellation()
+                if !Recognizer.silent(buffer.pending) {
+                    let text = try await recognizer.decode(buffer.pending, language: language, clean: clean)
+                    if !text.isEmpty { parts.append(text) }
+                }
+                try Task.checkCancellation()
+                let text = Transcript.render(SpeechBuffer.join(parts), traditional: traditional,
+                                             dictionary: dictionary, clean: clean)
+                guard !text.isEmpty else { throw Failure.message("No speech detected. Please try again.") }
+                await recognizer.end(success: true)
+                return text
+            } catch {
+                await recognizer.end(success: false)
+                throw error
+            }
+        }
+    }
+
+    func offer(_ packet: [Float]) { sink.yield(packet) }
+    func finish(_ remainder: [Float]) async throws -> String {
+        if !remainder.isEmpty { offer(remainder) }
+        sink.finish()
+        return try await job.value
+    }
+    func cancel() {
+        job.cancel()
+        sink.finish()
+    }
+    deinit { cancel() }
 }

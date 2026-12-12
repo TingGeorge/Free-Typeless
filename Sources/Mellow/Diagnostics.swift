@@ -56,6 +56,7 @@ extension Controller {
             try snapshot(Dashboard(app: self), "settings", dashboardSize)
             for (i, mode) in [Presentation.listening, .locked, .processing, .recover].enumerated() {
                 let state = BarState()
+                state.motionOverride = false
                 state.visible = true
                 state.mode = mode
                 for _ in 0..<8 { state.meter.wave.tick(rms: 0.09) }
@@ -64,6 +65,11 @@ extension Controller {
             let starting = BarState()
             starting.visible = true
             try snapshot(VoiceBar(state: starting), "starting", NSSize(width: 402, height: 84))
+            let moving = BarState()
+            moving.motionOverride = true
+            moving.mode = .processing
+            moving.visible = true
+            try snapshot(VoiceBar(state: moving), "motion-processing", NSSize(width: 402, height: 84))
             print("已輸出 SwiftUI 畫面。正在驗證模型檔案…")
             try await ModelStore.install { _ in }
             func readAudio(_ name: String) throws -> [Float] {
@@ -83,6 +89,7 @@ extension Controller {
             }
             let data = try readAudio("sample.aiff")
             let recognizer = Recognizer()
+            reportMemory("before_model")
             for pass in ["cold","warm"] {
                 let start = ProcessInfo.processInfo.systemUptime
                 let result = try await recognizer.recognize(data, language: .mixed, clean: true)
@@ -92,6 +99,7 @@ extension Controller {
                     throw Failure.message("預期辨識出 meeting，請檢查測試音訊與輸出。")
                 }
             }
+            reportMemory("after_warm")
             // Feed the shipping event decoder in memory. Nothing is posted to the system.
             // The generated English sample stands in for microphone input on a hosted Mac.
             let hotkey = HotKey()
@@ -118,7 +126,7 @@ extension Controller {
                 throw Failure.message("Double-tapping left Option did not start hands-free dictation.")
             }
             let captureMotion = ProcessInfo.processInfo.environment["MELLOW_CAPTURE"] == "1"
-            let bar = BarController()
+            let bar = BarController(motionOverride: true)
             var frame = 0
             func nextFrame() async throws {
                 try await Task.sleep(for: .milliseconds(30))
@@ -201,6 +209,10 @@ extension Controller {
                 throw Failure.message("原生文字編輯器插入位置不符")
             }
             print("原生文字欄位替換通過")
+            try checkClipboard()
+            if captureMotion {
+                try await checkPerformance(recognizer: recognizer, english: data, mandarin: recording)
+            }
             print("Core ML 轉錄檢查通過。快捷鍵與跨 App 輸入請另行驗收。")
             exit(0)
         } catch { print("檢查未完成", error.localizedDescription); exit(1) }

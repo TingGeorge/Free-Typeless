@@ -24,9 +24,12 @@ final class Meter: ObservableObject {
         stop()
         self.sampler = sampler
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let timer = Timer(timeInterval: reduced ? 0.16 : 1.0 / 30, repeats: true) { [weak self] _ in
+        let slow = ProcessInfo.processInfo.isLowPowerModeEnabled || ProcessInfo.processInfo.thermalState.rawValue >= 2
+        let timer = Timer(timeInterval: reduced ? 0.16 : 1.0 / (slow ? 15 : 30), repeats: true) { [weak self] _ in
             guard let self, let input = self.sampler else { return }
-            self.wave.tick(rms: input.meter(), reduced: reduced)
+            let rms = input.meter()
+            guard !self.wave.resting || rms > 0.00177 else { return }
+            self.wave.tick(rms: rms, reduced: reduced)
         }
         timer.tolerance = 0.004
         RunLoop.main.add(timer, forMode: .common)
@@ -34,6 +37,7 @@ final class Meter: ObservableObject {
     }
 
     func stop() {
+        guard timer != nil || sampler != nil else { return }
         timer?.invalidate()
         timer = nil
         sampler = nil
@@ -48,6 +52,8 @@ final class BarState: ObservableObject {
     var finish: () -> Void = {}
     var cancel: () -> Void = {}
     var copy: () -> Void = {}
+    // Only the check harness opts out of the hosted Mac's motion preference.
+    var motionOverride: Bool?
 }
 
 struct Wave: View {
@@ -76,32 +82,42 @@ struct BarButtonStyle: ButtonStyle {
             .foregroundStyle(primary ? .black : .white)
             .background(primary ? Color.white : Color.white.opacity(0.16), in: Circle())
             .opacity(configuration.isPressed ? 0.68 : 1)
+            .scaleEffect(configuration.isPressed ? 0.94 : 1)
             .contentShape(Circle())
     }
 }
 
 private struct BusyRing: View {
-    @State private var active = false
     var body: some View {
-        Circle().trim(from: 0.08, to: 0.78)
-            .stroke(.white.opacity(0.86), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-            .frame(width: 12, height: 12)
-            .rotationEffect(.degrees(active ? 360 : 0))
-            .onAppear { withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) { active = true } }
-            .accessibilityHidden(true)
+        TimelineView(.periodic(from: .now, by: 1.0 / 10)) { tick in
+            let step = Int(tick.date.timeIntervalSinceReferenceDate * 10) % 10
+            Canvas { context, _ in
+                context.translateBy(x: 6, y: 6)
+                for i in 0..<10 {
+                    let shade = 0.2 + Double((i + 10 - step) % 10) * 0.086
+                    context.fill(Path(roundedRect: CGRect(x: -0.7, y: -6, width: 1.4, height: 3), cornerRadius: 0.7),
+                                 with: .color(.white.opacity(shade)))
+                    context.rotate(by: .degrees(36))
+                }
+            }
+        }.frame(width: 12, height: 12).accessibilityHidden(true)
     }
 }
 
 struct VoiceBar: View {
     @ObservedObject var state: BarState
-    @Environment(\.accessibilityReduceMotion) var reduced
+    @Environment(\.accessibilityReduceMotion) private var reducedBySystem
+    private var reduced: Bool {
+        if let motion = state.motionOverride { return !motion }
+        return reducedBySystem || ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
 
     var body: some View {
         ZStack {
             if state.mode.recording {
                 HStack(spacing: 3) {
                     Button(action: state.cancel) { Image(systemName: "xmark") }
-                        .buttonStyle(BarButtonStyle(primary: false)).accessibilityLabel("Cancel dictation")
+                        .buttonStyle(BarButtonStyle(primary: false)).accessibilityLabel("Cancel dictation").help("Cancel (Esc)")
                     if state.mode == .starting {
                         Text("Starting…").frame(width: 79)
                     } else {
@@ -113,7 +129,7 @@ struct VoiceBar: View {
                         }.frame(width: 79)
                     }
                     Button(action: state.finish) { Image(systemName: "checkmark") }
-                        .buttonStyle(BarButtonStyle(primary: true)).accessibilityLabel("Finish dictation")
+                        .buttonStyle(BarButtonStyle(primary: true)).accessibilityLabel("Finish dictation").help("Finish dictation")
                 }
                 .transition(.opacity)
             } else {
@@ -125,7 +141,7 @@ struct VoiceBar: View {
                             else { Color.clear.frame(width: 12, height: 12) }
                         }
                         Text("Transcribing")
-                    }.fixedSize()
+                    }.fixedSize().transition(.opacity)
                 case .notice(let message): Text(message).lineLimit(1).minimumScaleFactor(0.85)
                 case .recover:
                     HStack(spacing: 12) {
@@ -147,8 +163,8 @@ struct VoiceBar: View {
         .scaleEffect(state.visible || reduced ? 1 : 0.94)
         .offset(y: state.visible || reduced ? 0 : 6)
         .opacity(state.visible ? 1 : 0)
-        .animation(reduced ? nil : .smooth(duration: 0.20), value: state.mode.width)
-        .animation(reduced ? nil : .easeOut(duration: 0.15), value: state.visible)
+        .animation(reduced ? nil : .smooth(duration: 0.18), value: state.mode.width)
+        .animation(reduced ? nil : .easeOut(duration: state.visible ? 0.16 : 0.14), value: state.visible)
         .frame(width: 402, height: 84)
         .accessibilityLabel(state.mode == .locked ? "Hands-free dictation" : "Mellow")
     }
@@ -167,7 +183,8 @@ final class BarController {
     var content: NSView? { panel.contentView }
     private var pending: Task<Void, Never>?
 
-    init() {
+    init(motionOverride: Bool? = nil) {
+        state.motionOverride = motionOverride
         panel.contentView = NSHostingView(rootView: VoiceBar(state: state))
         panel.backgroundColor = .clear
         panel.isOpaque = false

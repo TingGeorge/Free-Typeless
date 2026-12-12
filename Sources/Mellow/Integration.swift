@@ -14,9 +14,19 @@ final class HotKey {
     }
     var listening: Bool { tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false }
 
+    func reset() { shortcut = Shortcut(shortcut.trigger) }
+    func uninstall() {
+        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        if let tap { CFMachPortInvalidate(tap) }
+        source = nil
+        tap = nil
+        reset()
+    }
+
     func install() {
         guard AXIsProcessTrusted() else { return }
         if let tap, CFMachPortIsValid(tap) { CGEvent.tapEnable(tap: tap, enable: true); return }
+        uninstall()
         let mask = [CGEventType.flagsChanged, .keyDown, .keyUp, .leftMouseDown, .rightMouseDown, .otherMouseDown].reduce(CGEventMask(0)) {
             $0 | (CGEventMask(1) << $1.rawValue)
         }
@@ -39,6 +49,8 @@ final class HotKey {
     }
 
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        if type != .flagsChanged && type != .tapDisabledByTimeout && type != .tapDisabledByUserInput,
+           !shortcut.tracking && !active() { return false }
         let result = route(type, event)
         if let event = result.event { enqueue(event) }
         return result.consume
@@ -81,14 +93,16 @@ final class LocalSelection {
     private let original: String
 
     init?(_ view: NSTextView) {
-        guard view.isEditable, !view.isFieldEditor else { return nil }
+        guard view.isEditable, !view.isFieldEditor, !view.hasMarkedText(),
+              view.selectedRanges.count == 1 else { return nil }
         editor = view
         selection = view.selectedRange()
         original = view.string
     }
 
     func insert(_ text: String, focused: NSTextView?) -> Bool {
-        guard let editor, editor === focused, editor.isEditable,
+        guard let editor, editor === focused, editor.isEditable, !editor.hasMarkedText(),
+              editor.selectedRanges.count == 1,
               editor.selectedRange() == selection, editor.string == original else { return false }
         editor.insertText(text, replacementRange: selection)
         return editor.string == (original as NSString).replacingCharacters(in: selection, with: text)
@@ -124,6 +138,7 @@ struct RemoteDestination {
     let pid: pid_t
     let element: AXUIElement
     let selection: AXValue?
+    let length: Int?
 
     private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var value: CFTypeRef?
@@ -132,26 +147,36 @@ struct RemoteDestination {
     }
 
     static func current() -> RemoteDestination? {
-        guard let app = NSWorkspace.shared.frontmostApplication,
-              let value = attribute(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedUIElementAttribute),
+        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+        let application = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(application, 0.12)
+        guard let value = attribute(application, kAXFocusedUIElementAttribute),
               CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         let element = value as! AXUIElement
+        AXUIElementSetMessagingTimeout(element, 0.12)
         guard (attribute(element, kAXSubroleAttribute) as? String) != "AXSecureTextField" else { return nil }
         var range: AXValue?
         if let raw = attribute(element, kAXSelectedTextRangeAttribute), CFGetTypeID(raw) == AXValueGetTypeID() {
             range = (raw as! AXValue)
         }
-        return RemoteDestination(pid: app.processIdentifier, element: element, selection: range)
+        let length = attribute(element, kAXNumberOfCharactersAttribute) as? Int
+        return RemoteDestination(pid: app.processIdentifier, element: element, selection: range, length: length)
     }
 
-    func insert(_ text: String) -> Bool {
-        guard let now = Self.current(), pid == now.pid, CFEqual(element, now.element) else { return false }
+    private func stillFocused() -> Bool {
+        guard let now = Self.current(), pid == now.pid, CFEqual(element, now.element),
+              length == now.length else { return false }
         if let selection {
             guard let current = now.selection else { return false }
             var before = CFRange(), after = CFRange()
             guard AXValueGetValue(selection, .cfRange, &before), AXValueGetValue(current, .cfRange, &after),
                   before.location == after.location, before.length == after.length else { return false }
         }
+        return true
+    }
+
+    func insert(_ text: String) -> Bool {
+        guard stillFocused() else { return false }
         var settable: DarwinBoolean = false
         if AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &settable) == .success,
            settable.boolValue {
@@ -166,34 +191,60 @@ struct RemoteDestination {
 
     private func paste(_ text: String) -> Bool {
         let board = NSPasteboard.general
-        let original = board.changeCount
-        var saved: [NSPasteboardItem] = []
-        var size = 0
-        for item in board.pasteboardItems ?? [] {
-            let backup = NSPasteboardItem()
-            for type in item.types {
-                guard !type.rawValue.contains("ConcealedType"), !type.rawValue.contains("TransientType"),
-                      let data = item.data(forType: type) else { return false }
-                size += data.count
-                guard size < 8_000_000, backup.setData(data, forType: type) else { return false }
-            }
-            saved.append(backup)
-        }
-        guard board.changeCount == original, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-              let down = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: true),
-              let up = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: false) else { return false }
-        board.clearContents()
-        guard board.setString(text, forType: .string) else { board.writeObjects(saved); return false }
-        let stamp = board.changeCount
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: false),
+              let backup = TemporaryPasteboard(board), stillFocused(), backup.put(text) else { return false }
         down.flags = .maskCommand
         up.flags = .maskCommand
         down.postToPid(pid)
         up.postToPid(pid)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
-            guard board.changeCount == stamp else { return }
-            board.clearContents()
-            if !saved.isEmpty { board.writeObjects(saved) }
-        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { backup.restore() }
         return true
+    }
+}
+
+@MainActor
+final class TemporaryPasteboard {
+    private let board: NSPasteboard
+    private let original: Int
+    private let items: [NSPasteboardItem]
+    private var stamp: Int?
+
+    init?(_ board: NSPasteboard) {
+        self.board = board
+        original = board.changeCount
+        var saved: [NSPasteboardItem] = []
+        var size = 0
+        guard let contents = board.pasteboardItems else { return nil }
+        for item in contents {
+            guard !item.types.contains(where: { type in
+                ["ConcealedType", "TransientType", "AutoGeneratedType", "FilePromise"].contains { type.rawValue.contains($0) }
+                    || type == .tiff || type == .png
+            }) else { return nil }
+            let backup = NSPasteboardItem()
+            for type in item.types {
+                guard let data = item.data(forType: type) else { return nil }
+                size += data.count
+                guard size < 8_000_000, backup.setData(data, forType: type) else { return nil }
+            }
+            saved.append(backup)
+        }
+        items = saved
+    }
+    func put(_ text: String) -> Bool {
+        guard board.changeCount == original else { return false }
+        let item = NSPasteboardItem()
+        guard item.setString(text, forType: .string),
+              item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType")) else { return false }
+        stamp = board.clearContents()
+        guard board.writeObjects([item]) else { restore(); return false }
+        stamp = board.changeCount
+        return true
+    }
+    func restore() {
+        guard board.changeCount == stamp else { return }
+        board.clearContents()
+        if !items.isEmpty { board.writeObjects(items) }
+        stamp = nil
     }
 }

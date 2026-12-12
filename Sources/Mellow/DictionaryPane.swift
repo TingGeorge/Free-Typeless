@@ -5,6 +5,13 @@ struct DictionaryPane: View {
     @AppStorage("dictionary") private var stored = ""
     @State private var heard = ""
     @State private var written = ""
+    @State private var query = ""
+    @State private var undo: String?
+    @State private var editing: Term?
+    private var filtered: [Term] {
+        if query.isEmpty { return entries }
+        return entries.filter { $0.heard.localizedCaseInsensitiveContains(query) || $0.written.localizedCaseInsensitiveContains(query) }
+    }
     @FocusState private var input: Field?
     private enum Field { case source, replacement }
 
@@ -14,12 +21,22 @@ struct DictionaryPane: View {
         return entries.firstIndex { $0.heard.caseInsensitiveCompare(key) == .orderedSame }
     }
 
+    private var conflict: Bool {
+        guard let editing, let duplicate else { return false }
+        return entries[duplicate] != editing
+    }
+
     private func save() {
         guard let term = Term(heard, written) else { return }
         var list = entries
-        if let index = duplicate { list[index] = term }
+        let current = editing.flatMap { list.firstIndex(of: $0) }
+        if let duplicate, current != nil && duplicate != current { return }
+        undo = stored
+        if let index = current ?? duplicate { list[index] = term }
         else { list.append(term) }
         stored = Term.store(list)
+        editing = nil
+        query = ""
         heard = ""
         written = ""
         input = .source
@@ -33,14 +50,33 @@ struct DictionaryPane: View {
                 field("Heard as", "get hub", $heard, .source)
                 Image(systemName: "arrow.right").foregroundStyle(.secondary).frame(height: 36)
                 field("Replace with", "GitHub", $written, .replacement)
-                Button(duplicate == nil ? "Add" : "Update") { save() }
+                if editing != nil {
+                    Button { editing = nil; heard = ""; written = "" } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.plain).help("Cancel edit")
+                }
+                Button(duplicate == nil && editing == nil ? "Add" : "Update") { save() }
                     .buttonStyle(MinorAction(prominent: true)).frame(height: 36)
-                    .disabled(Term(heard, written) == nil)
+                    .disabled(Term(heard, written) == nil || conflict)
             }.padding(18).modifier(Surface()).padding(.top, 24)
+            if conflict { Text("That phrase already has a replacement.").font(.callout).foregroundStyle(.secondary) }
             HStack(spacing: 7) {
                 SectionTitle("Your words")
                 Text(String(entries.count)).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
                     .padding(.horizontal, 6).frame(height: 19).background(.primary.opacity(0.06), in: Capsule())
+                Spacer()
+                if undo != nil {
+                    Button("Undo") {
+                        if let undo { stored = undo }
+                        undo = nil
+                        heard = ""
+                        written = ""
+                        editing = nil
+                        query = ""
+                    }.buttonStyle(.plain).foregroundStyle(Palette.signal)
+                }
+                if entries.count > 4 || !query.isEmpty {
+                    TextField("Search words", text: $query).textFieldStyle(.roundedBorder).frame(width: 170)
+                }
             }.padding(.top, 30).padding(.bottom, 13)
             Divider()
             if entries.isEmpty {
@@ -52,22 +88,28 @@ struct DictionaryPane: View {
                     Text("Add a pair above to apply it to future dictations.")
                         .foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if filtered.isEmpty {
+                Text("No matching words").foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(Array(entries.enumerated()), id: \.offset) { index, term in
+                        ForEach(Array(filtered.enumerated()), id: \.offset) { _, term in
                             HStack(spacing: 16) {
                                 Text(term.heard).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                                 Image(systemName: "arrow.right").foregroundStyle(.secondary)
                                 Text(term.written).frame(maxWidth: .infinity, alignment: .leading)
                                 Button {
+                                    editing = term
                                     heard = term.heard
                                     written = term.written
                                     input = .replacement
                                 } label: { Image(systemName: "pencil") }.help("Edit")
                                 Button {
                                     var list = entries
-                                    guard list.indices.contains(index), list[index] == term else { return }
+                                    guard let index = list.firstIndex(of: term) else { return }
+                                    if editing == term { editing = nil; heard = ""; written = "" }
+                                    undo = stored
                                     list.remove(at: index)
                                     stored = Term.store(list)
                                 } label: { Image(systemName: "trash") }.help("Remove")

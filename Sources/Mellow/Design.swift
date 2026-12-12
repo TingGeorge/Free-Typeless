@@ -34,6 +34,7 @@ struct PageButton: View {
     let action: () -> Void
     @State private var hovering = false
     @Environment(\.colorScheme) var scheme
+    @Environment(\.accessibilityReduceMotion) var reduced
     var body: some View {
         let dark = scheme == .dark
         Button(action: action) {
@@ -49,7 +50,7 @@ struct PageButton: View {
             .background {
                 if selected {
                     RoundedRectangle(cornerRadius: 10)
-                        .fill(dark ? Color(white: 0.17) : Color.white)
+                        .fill(dark ? Color(white: 0.158) : Color.white)
                         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.07)))
                         .shadow(color: .black.opacity(0.045), radius: 2, y: 1)
                 } else if hovering {
@@ -60,6 +61,7 @@ struct PageButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+        .animation(reduced ? nil : .easeOut(duration: 0.12), value: hovering)
     }
 }
 
@@ -111,13 +113,13 @@ struct Surface: ViewModifier {
 }
 
 /// A static family of cubic curves. No clocks, textures or display links at rest.
-struct SignalArt: View {
+struct SignalArt: View, Equatable {
     var body: some View {
         Canvas { context, size in
             let w = size.width
             let h = size.height
-            for i in 0..<35 {
-                let t = CGFloat(i) / 34.0
+            for i in 0..<27 {
+                let t = CGFloat(i) / 26.0
                 var p = Path()
                 p.move(to: CGPoint(x: 0, y: h * (0.61 + 0.14 * t)))
                 p.addCurve(to: CGPoint(x: w * 0.53, y: h * (0.53 - 0.21 * t)),
@@ -128,7 +130,7 @@ struct SignalArt: View {
                            control2: CGPoint(x: w * 0.82, y: h * (0.24 + 0.72 * t)))
                 let ink = Color(red: 0.64 + 0.19 * t, green: 0.76, blue: 1)
                 context.stroke(p, with: .linearGradient(Gradient(colors: [
-                    ink.opacity(0), ink.opacity(0.37), ink.opacity(0.82), ink.opacity(0.32)
+                    ink.opacity(0), ink.opacity(0.46), ink.opacity(0.86), ink.opacity(0.32)
                 ]), startPoint: .zero, endPoint: CGPoint(x: w, y: 0)), lineWidth: 0.7)
             }
         }
@@ -150,12 +152,12 @@ private struct ShortcutKey: View {
                                           startPoint: .topLeading, endPoint: .bottomTrailing))
                 shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.65), .white.opacity(0.15)],
                                                   startPoint: .top, endPoint: .bottom), lineWidth: 1)
-                Text(option ? "option" : "fn").font(.system(size: option ? 13 : 19, weight: .medium)).offset(x: option ? 7 : 17, y: -16)
-                Image(systemName: option ? "option" : "globe").font(.system(size: 21)).offset(x: -16, y: 15)
+                Text(option ? "option" : "fn").font(.system(size: option ? 13 : 19, weight: .medium)).offset(x: option ? 5 : 14, y: -13)
+                Image(systemName: option ? "option" : "globe").font(.system(size: 21)).offset(x: -13, y: 13)
             }
             .offset(y: down && !reduced ? 5 : 0)
             .animation(reduced ? nil : .easeOut(duration: 0.10), value: down)
-        }.frame(width: 76, height: 72)
+        }.frame(width: 68, height: 64)
         .shadow(color: .black.opacity(0.55), radius: 11, y: 9)
         .accessibilityHidden(true)
     }
@@ -177,7 +179,7 @@ struct DictationBanner: View {
     private var detail: String {
         if setup { return "Set up private dictation on this Mac." }
         switch phase {
-        case .idle: return option ? "Speak, then double-tap again to type." : "Release to type at your cursor."
+        case .idle: return option ? "Speak, then double-tap again to insert." : "Release to type at your cursor."
         case .processing: return "Processing audio on this Mac."
         case .holding: return "Release fn to finish."
         case .locked: return option ? "Double-tap Option to finish." : "Press fn again to finish."
@@ -186,22 +188,22 @@ struct DictationBanner: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                LinearGradient(colors: [Color(red: 0.08, green: 0.085, blue: 0.10),
-                                        Color(red: 0.13, green: 0.14, blue: 0.18)],
+                LinearGradient(colors: [Color(red: 0.095, green: 0.099, blue: 0.118),
+                                        Color(red: 0.125, green: 0.135, blue: 0.168)],
                                startPoint: .leading, endPoint: .trailing)
-                RadialGradient(colors: [Palette.signal.opacity(0.44), .clear],
-                               center: UnitPoint(x: 0.774, y: 0.8), startRadius: 4, endRadius: 190)
-                SignalArt().frame(width: geo.size.width * 0.56)
+                RadialGradient(colors: [Palette.signal.opacity(0.32), .clear],
+                               center: UnitPoint(x: 0.774, y: 0.8), startRadius: 4, endRadius: 150)
+                SignalArt().equatable().frame(width: geo.size.width * 0.53)
                     .frame(maxWidth: .infinity, alignment: .trailing)
                 VStack(alignment: .leading, spacing: 9) {
-                    Text(title).font(.system(size: 25, weight: .semibold)).tracking(-0.75)
-                    Text(detail).font(.system(size: 14)).foregroundStyle(.white.opacity(0.74))
+                    Text(title).font(.system(size: 22, weight: .semibold)).tracking(-0.45)
+                    Text(detail).font(.system(size: 13.5)).foregroundStyle(.white.opacity(0.74))
                 }.padding(.leading, 28)
-                ShortcutKey(option: option, down: phase == .holding || phase == .locked).position(x: geo.size.width * 0.78, y: geo.size.height / 2 - 3)
+                ShortcutKey(option: option, down: phase == .holding || phase == .locked).position(x: geo.size.width * 0.816, y: geo.size.height / 2 - 3)
             }
         }
         .foregroundStyle(.white)
-        .frame(height: 144)
+        .frame(height: 124)
         .clipShape(RoundedRectangle(cornerRadius: 18))
         .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.white.opacity(0.11)))
     }

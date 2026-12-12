@@ -11,22 +11,31 @@ final class Sampler {
     private var level: Float = 0
     private var failed = false
     private var closed = false
+    private var output: AVAudioPCMBuffer?
+    private let deliver: (([Float]) -> Void)?
+    private var captured = 0
 
-    init(format: AVAudioFormat) throws {
+    init(format: AVAudioFormat, deliver: (([Float]) -> Void)? = nil) throws {
         guard format.sampleRate > 0, format.channelCount > 0,
               let mono = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1),
               let converter = AVAudioConverter(from: format, to: mono) else {
             throw Failure.message("No microphone available")
         }
         self.converter = converter
+        self.deliver = deliver
         self.target = mono
         converter.primeMethod = .none
-        samples.reserveCapacity(16000 * 15)
+        samples.reserveCapacity(deliver == nil ? 16000 * 15 : 18_432)
     }
 
     func append(_ buffer: AVAudioPCMBuffer) {
         let count = ceil(Double(buffer.frameLength) * 16000 / buffer.format.sampleRate) + 64
-        guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: AVAudioFrameCount(count)) else { return }
+        let capacity = AVAudioFrameCount(count)
+        if (output?.frameCapacity ?? 0) < capacity {
+            output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity)
+        }
+        guard let out = output else { lock.withLock { failed = true }; return }
+        out.frameLength = 0
         var supplied = false
         var error: NSError?
         let status = converter.convert(to: out, error: &error) { _, state in
@@ -45,8 +54,14 @@ final class Sampler {
         lock.withLock {
             guard !closed else { return }
             level = max(level, rms)
-            let remaining = max(0, 16000 * 600 - samples.count)
-            samples.append(contentsOf: UnsafeBufferPointer(start: data, count: min(Int(out.frameLength), remaining)))
+            let count = min(Int(out.frameLength), 16000 * 600 - captured)
+            captured += count
+            samples.append(contentsOf: UnsafeBufferPointer(start: data, count: count))
+            if let deliver, samples.count >= 16000 {
+                deliver(samples)
+                samples = []
+                samples.reserveCapacity(18_432)
+            }
         }
     }
 
@@ -70,13 +85,13 @@ final class Microphone: @unchecked Sendable {
     private var sampler: Sampler?
     private var notification: NSObjectProtocol?
 
-    func start(ready: @escaping (Sampler) -> Void, failure: @escaping (Error) -> Void) {
+    func start(stream: DictationStream, ready: @escaping (Sampler) -> Void, failure: @escaping (Error) -> Void) {
         queue.async {
             let engine = AVAudioEngine()
             let node = engine.inputNode
             do {
                 let format = node.outputFormat(forBus: 0)
-                let sampler = try Sampler(format: format)
+                let sampler = try Sampler(format: format, deliver: stream.offer)
                 node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
                     sampler.append(buffer)
                 }

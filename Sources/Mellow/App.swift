@@ -15,13 +15,21 @@ struct Mellow {
 }
 
 @MainActor
-final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
+final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, ObservableObject {
     @Published var trigger = Shortcut.Trigger(rawValue: UserDefaults.standard.string(forKey: "trigger") ?? "") ?? .option {
         didSet {
             settings.set(trigger.rawValue, forKey: "trigger")
             keys.select(trigger)
+            if status != nil { updateIcon() }
         }
     }
+    @Published var policy = ModelPolicy(rawValue: UserDefaults.standard.string(forKey: "policy") ?? "") ?? .adaptive {
+        didSet {
+            settings.set(policy.rawValue, forKey: "policy")
+            Task { await recognizer.configure(policy) }
+        }
+    }
+    let draft = PracticeDraft()
     @Published var mic = false
     @Published var trusted = false
     @Published var installed = ModelStore.installed
@@ -33,11 +41,13 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
     var ready: Bool { mic && trusted && installed && progress == nil }
     private var status: NSStatusItem!
     private var window: NSWindow?
-    private let bar = BarController()
+    private lazy var bar = BarController()
     private var session = Session()
     private let keys = HotKey()
     private let recorder = Microphone()
     private let recognizer = Recognizer()
+    private var stream: DictationStream?
+    private var pressure: DispatchSourceMemoryPressure?
     private var target: Destination?
     private var timeout: Task<Void, Never>?
     private var inference: Task<Void, Never>?
@@ -57,9 +67,14 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
         keys.select(trigger)
         keys.active = { [weak self] in self?.session.phase != .idle }
         keys.send = { [weak self] in self?.handle($0) }
-        bar.state.finish = { [weak self] in self?.handle(.finish) }
-        bar.state.cancel = { [weak self] in self?.handle(.cancel) }
-        bar.state.copy = { [weak self] in self?.copyLatest() }
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler { [weak self] in self?.shedMemory() }
+        source.resume()
+        pressure = source
+        Task { await recognizer.configure(policy) }
+        for name in [Notification.Name.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(powerChanged(_:)), name: name, object: nil)
+        }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(sleeping(_:)),
             name: NSWorkspace.willSleepNotification, object: nil)
         refresh()
@@ -71,6 +86,9 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
         let item = main.addItem(withTitle: "Mellow", action: nil, keyEquivalent: "")
         let app = NSMenu()
         app.addItem(withTitle: "Quit Mellow", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let preferences = NSMenuItem(title: "Settings…", action: #selector(openPreferences), keyEquivalent: ",")
+        preferences.target = self
+        app.insertItem(preferences, at: 0)
         main.setSubmenu(app, for: item)
         let edit = NSMenu(title: "Edit")
         for (name, action, shortcut) in [("Undo","undo:","z"),("Cut","cut:","x"),("Copy","copy:","c"),
@@ -86,6 +104,10 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
                                 ("Clear Last Dictation", #selector(clearLatest))] {
             menu.addItem(withTitle: name, action: action, keyEquivalent: "").target = self
         }
+        let shortcut = menu.addItem(withTitle: "Double-tap Option", action: nil, keyEquivalent: "")
+        shortcut.isEnabled = false
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Settings…", action: #selector(openPreferences), keyEquivalent: ",").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Mellow", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.autoenablesItems = false
@@ -97,6 +119,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
         let name = phase == .idle ? "waveform" : (phase == .processing ? "ellipsis.circle" : "mic.fill")
         status.button?.image = NSImage(systemSymbolName: name, accessibilityDescription: "Mellow")
         status.button?.toolTip = phase == .idle ? "Mellow" : (phase == .processing ? "Transcribing" : "Listening")
+        status.menu?.item(at: 3)?.title = trigger.title
         for i in 1...2 { status.menu?.item(at: i)?.isEnabled = phase == .idle && !latest.isEmpty }
     }
 
@@ -109,11 +132,22 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
         return true
     }
 
+    @objc func openPreferences() { page = .preferences; openSettings() }
+
+    func windowWillClose(_ notification: Notification) {
+        if let closed = notification.object as? NSWindow, closed === window {
+            closed.contentView = nil
+            window = nil
+            page = .home
+        }
+    }
+
     @objc func openSettings() {
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 872, height: 610),
                 styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                 backing: .buffered, defer: false)
+            w.delegate = self
             w.title = "Mellow"
             w.titleVisibility = .hidden
             w.titlebarAppearsTransparent = true
@@ -129,11 +163,27 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
         refresh()
     }
 
-    @objc private func sleeping(_ notification: Notification) { handle(.cancel) }
+    private func shedMemory() {
+        Task { await recognizer.releaseMemory() }
+    }
+
+    @objc private func powerChanged(_ notification: Notification) {
+        let process = ProcessInfo.processInfo
+        if process.isLowPowerModeEnabled || process.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue {
+            shedMemory()
+        }
+    }
+
+    @objc private func sleeping(_ notification: Notification) {
+        handle(.cancel)
+        shedMemory()
+        keys.reset()
+    }
 
     func refresh() {
         mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        if mic && installed { keys.install() }
+        if mic && installed && AXIsProcessTrusted() { keys.install() }
+        else { keys.uninstall() }
         trusted = AXIsProcessTrusted() && (!(mic && installed) || keys.listening)
     }
 
@@ -159,6 +209,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
         progress = 0
         errorMessage = nil
         download = Task {
+            await recognizer.releaseMemory()
             defer { download = nil; progress = nil; refresh() }
             do {
                 try await ModelStore.install { value in
@@ -168,7 +219,9 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
                     }
                 }
                 installed = ModelStore.installed
-                if installed { Task { await recognizer.prepare() } }
+                if installed && policy != .compact && !ProcessInfo.processInfo.isLowPowerModeEnabled {
+                    Task { await recognizer.prepare() }
+                }
             } catch {
                 if !Task.isCancelled {
                     installed = ModelStore.installed
@@ -202,17 +255,21 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
                 return
             }
             errorMessage = nil
-            bar.show(.starting)
-            recorder.start { [weak self] input in
+            let language = Language(rawValue: settings.string(forKey: "language") ?? "") ?? .mixed
+            let stream = DictationStream(recognizer: recognizer, language: language,
+                                         clean: settings.bool(forKey: "clean"),
+                                         traditional: settings.bool(forKey: "traditional"),
+                                         dictionary: settings.string(forKey: "dictionary") ?? "")
+            self.stream = stream
+            recorder.start(stream: stream) { [weak self] input in
                 guard let self, self.session.id == id, self.phase == .holding || self.phase == .locked else { return }
                 self.bar.show(self.phase == .locked ? .locked : .listening)
                 self.bar.state.meter.start(input)
             } failure: { [weak self] error in self?.fail(id, error) }
-            Task {
-                try? await Task.sleep(for: .milliseconds(250))
-                guard session.id == id, phase == .holding || phase == .locked else { return }
-                await recognizer.prepare()
-            }
+            bar.state.finish = { [weak self] in self?.handle(.finish) }
+            bar.state.cancel = { [weak self] in self?.handle(.cancel) }
+            bar.state.copy = { [weak self] in self?.copyLatest() }
+            bar.show(.starting)
             target = Destination.current()
             timeout = Task {
                 do { try await Task.sleep(for: .seconds(599)) } catch { return }
@@ -223,24 +280,26 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
         case .abort:
             timeout?.cancel()
             inference?.cancel()
+            inference = nil
+            stream?.cancel()
+            stream = nil
             recorder.cancel()
             target = nil
             bar.hide()
         case .transcribe:
             timeout?.cancel()
             bar.show(.processing)
-            let language = Language(rawValue: settings.string(forKey: "language") ?? "") ?? .mixed
-            let clean = settings.bool(forKey: "clean")
+            guard let stream else { handle(.cancel); return }
             inference = Task {
                 do {
                     try Task.checkCancellation()
                     let samples = try await recorder.finish()
                     try Task.checkCancellation()
-                    let raw = try await recognizer.recognize(samples, language: language, clean: clean)
+                    let text = try await stream.finish(samples)
                     try Task.checkCancellation()
-                    let text = Transcript.render(raw, traditional: settings.bool(forKey: "traditional"),
-                                                 dictionary: settings.string(forKey: "dictionary") ?? "")
                     guard session.send(.resolved(id)) == .deliver else { return }
+                    self.stream = nil
+                    inference = nil
                     phase = .idle
                     latest = text
                     updateIcon()
