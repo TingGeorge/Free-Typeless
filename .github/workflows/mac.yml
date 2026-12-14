@@ -88,8 +88,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="$(grep -A1 CFBundleShortVersionString Resources/Info.plist | sed -n 's/.*<string>\(.*\)<\/string>.*/\1/p')"
-          test -n "$version"
+          version="$(python3 -c 'import plistlib; print(plistlib.load(open("Resources/Info.plist", "rb"))["CFBundleShortVersionString"])')"
+          [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]]
           tag="v$version"
           mkdir -p upload
           for os in 26 27; do
