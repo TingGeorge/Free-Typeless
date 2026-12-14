@@ -1,5 +1,7 @@
 # Mellow
 
+[![Verified on macOS 26 and 27](https://github.com/TingGeorge/Free-Typeless/actions/workflows/mac.yml/badge.svg?event=workflow_dispatch)](https://github.com/TingGeorge/Free-Typeless/actions/workflows/mac.yml) [![Latest release](https://img.shields.io/github/v/release/TingGeorge/Free-Typeless)](https://github.com/TingGeorge/Free-Typeless/releases/latest)
+
 給 Apple Silicon Mac 的本機聽寫工具。SwiftUI、AppKit、AVFoundation、Core ML。以 Typeless 公開的桌面聽寫流程為參考，採用獨立圖示和英文介面。目標系統為 macOS 26 和 27，維持相同原始碼和公開 API。優先支援中英混說、快速輸入、免按住聽寫，未包含 Typeless 的雲端改寫、翻譯、語音問答或帳號同步。
 
 <picture>
@@ -19,7 +21,7 @@
 
 ## 在 MacBook 上使用
 
-若已取得編譯好的 Mellow.zip，解壓縮後將 Mellow.app 移至「應用程式」。下載版採臨時簽章，尚未經 Apple 公證，Gatekeeper 可能阻擋啟動。如果能直接開啟，可從第 3 步開始。也可取得原始碼，依前兩步自行建置。
+可從 [Releases](https://github.com/TingGeorge/Free-Typeless/releases/latest) 下載編譯好的 Mellow.zip，解壓縮後將 Mellow.app 移至「應用程式」。下載版採臨時簽章，尚未經 Apple 公證，Gatekeeper 可能阻擋啟動。如果能直接開啟，可從第 3 步開始。也可取得原始碼，依前兩步自行建置。
 
 1. 解壓縮到你有寫入權限的資料夾。需要原生 Apple Silicon 終端機、macOS 14 以上，以及 Swift 6.2 或更新的 Apple 開發工具（例如 Xcode 26）。若尚未安裝，可在「終端機」輸入 `xcode-select --install`，安裝完成後用 `xcrun swift --version` 確認。舊版系統不一定可安裝所需工具鏈。
 2. 在「終端機」輸入 `cd `（包含空格），把解壓後的 Mellow 資料夾拖進視窗，按 Return，接著執行 `bash Build.command`。第一次建置要連線取得 Swift 套件。完成後 Finder 會選取 `dist/Mellow.app`。這是本機 ad hoc 簽章，未經 Apple 公證。請把它移到「應用程式」後開啟，再授權。毋須關閉 Gatekeeper。

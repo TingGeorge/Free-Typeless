@@ -3,6 +3,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      release:
+        description: Publish the verified builds as a GitHub Release (tag v + CFBundleShortVersionString)
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -64,3 +69,43 @@ jobs:
           path: |
             Mellow.zip
             SHA256.txt
+  release:
+    # Runs only on a manual run with "release" checked, after both macOS builds pass.
+    if: github.event_name == 'workflow_dispatch' && inputs.release
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: Mellow-arm64-*
+          path: artifacts
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(python3 -c 'import plistlib; print(plistlib.load(open("Resources/Info.plist", "rb"))["CFBundleShortVersionString"])')"
+          [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]]
+          tag="v$version"
+          mkdir -p upload
+          for os in 26 27; do
+            (cd "artifacts/Mellow-arm64-$os" && shasum -a 256 -c SHA256.txt)
+            cp "artifacts/Mellow-arm64-$os/Mellow.zip" "upload/Mellow-$version-macOS$os-arm64.zip"
+          done
+          (cd upload && shasum -a 256 *.zip > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          {
+            echo "Mellow $version for Apple Silicon Macs (macOS 14 or later)."
+            echo
+            echo "- \`Mellow-$version-macOS26-arm64.zip\`: built with the macOS 26 toolchain"
+            echo "- \`Mellow-$version-macOS27-arm64.zip\`: built with the macOS 27 toolchain"
+            echo
+            echo "Both builds passed the Swift tests, Core ML transcription checks and signature verification in [this run]($run_url)."
+            echo
+            echo "The app is ad hoc signed and not notarized by Apple. If Gatekeeper blocks it, open System Settings → Privacy & Security and choose Open Anyway. Verify downloads with \`shasum -a 256 -c SHA256SUMS.txt\`."
+          } > notes.md
+          gh release create "$tag" upload/* --target "$GITHUB_SHA" --title "Mellow $version" --notes-file notes.md
